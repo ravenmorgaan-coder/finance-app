@@ -247,6 +247,13 @@ h3{font-size:15px;margin:18px 4px 8px}
 #tabs button{flex:1;border:0;background:none;color:var(--hint);padding:7px 0 6px;font:inherit;font-size:11px;display:flex;flex-direction:column;align-items:center;gap:1px;cursor:pointer}
 #tabs button svg{width:22px;height:22px;margin-bottom:2px}
 #tabs button.active{color:var(--accent)}
+/* Заметки */
+.nt{padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.nt:last-child{border-bottom:0}
+.nt b{display:block;font-size:15px;margin-bottom:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nt p{margin:0;color:var(--hint);font-size:13px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+.nt .hint{margin-top:5px;font-size:11px}
+textarea.notearea{width:100%;min-height:52vh;font:inherit;font-size:16px;line-height:1.45;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px;outline:none;resize:vertical;-webkit-appearance:none;appearance:none}
 
 #fab{position:fixed;right:16px;bottom:calc(72px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;border:0;background:var(--fab);color:var(--fab-text);display:grid;place-items:center;box-shadow:0 6px 24px var(--fab-glow);z-index:11;cursor:pointer}
 /* Горячая кнопка над «+»: раскрывает быстрые действия */
@@ -306,7 +313,7 @@ label>input,label>select,label>textarea{margin-top:4px}
 </head>
 <body>
 <main id="view"><div class="empty">Загрузка…</div></main>
-<button id="fab" onclick="App.newTx()" aria-label="Добавить операцию"></button>
+<button id="fab" onclick="App.fab()" aria-label="Добавить операцию"></button>
 <div id="qaBack" onclick="App.qaToggle(false)"></div>
 <div id="qa"></div>
 <nav id="tabs">
@@ -314,6 +321,7 @@ label>input,label>select,label>textarea{margin-top:4px}
   <button data-tab="an">Аналитика</button>
   <button data-tab="acc">Счета</button>
   <button data-tab="cats">Категории</button>
+  <button data-tab="notes">Заметки</button>
 </nav>
 <div id="sheet" class="hidden"><div class="backdrop" onclick="App.back()"></div><div class="panel" id="panel"></div></div>
 <div id="toast"></div>
@@ -363,6 +371,7 @@ const ICONS = {
   ops:'<path d="M4 7h16M4 12h10M4 17h13"/>',
   an:'<path d="M6 20V11M12 20V5M18 20v-6"/>',
   acc:'<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M3 10.5h18"/>',
+  notes:'<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>',
   cats:'<circle cx="7.5" cy="7.5" r="3"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.5"/><circle cx="16.5" cy="16.5" r="3"/>',
   search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
@@ -590,7 +599,7 @@ const Rates = (() => {
 })();
 
 /* ================= Данные ================= */
-let D = {accounts:[], cats:[], tx:[], settings:[]};
+let D = {accounts:[], cats:[], tx:[], settings:[], notes:[]};
 const ui = {space:'me', tab:'ops', month:todayStr().slice(0,7), filter:'all', search:'', anMonth:todayStr().slice(0,7), anPeriod:'month', anType:'expense', open:{}, catTab:'expense', lastAcc:null, accDate:todayStr()};
 let draft = null;
 const stack = [];
@@ -624,7 +633,7 @@ function seed() {
     subs.forEach(s => cats.push({id:uid(), type, name:s, parent:id, icon:NAME_ICON[noYo(s)]}));
   });
   add('expense', E); add('income', I);
-  D = {accounts:[{id:uid(), name:'Основная карта', type:'card', initial:0}], cats, tx:[], settings:[]};
+  D = {accounts:[{id:uid(), name:'Основная карта', type:'card', initial:0}], cats, tx:[], settings:[], notes:[]};
 }
 
 const catById = id => D.cats.find(c => c.id === id);
@@ -858,6 +867,7 @@ async function reloadAll() {
     if (!res._bad.includes(pre + 'accounts')) applyColl('accounts', res[pre + 'accounts'] || []);
     if (!res._bad.includes('cats')) applyColl('cats', res.cats || []);
     if (!res._bad.includes('settings')) applyColl('settings', res.settings || []);
+    if (!res._bad.includes('notes')) applyColl('notes', res.notes || []);
     // второе (невидимое сейчас) пространство просто обновляем из облака
     const otx = []; for (const [k, v] of Object.entries(res)) if (k.startsWith(opre + 'tx_') && (other === 'sh' || !k.startsWith('sh_')) && Array.isArray(v)) otx.push(...v);
     SP[other] = {accounts:res[opre + 'accounts'] || (SP[other] || {}).accounts || [], tx:otx};
@@ -961,11 +971,64 @@ function render() {
   syncTheme();
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === ui.tab));
   $('#fab').style.display = ui.tab === 'cats' ? 'none' : '';
+  $('#fab').setAttribute('aria-label', ui.tab === 'notes' ? 'Новая заметка' : 'Добавить операцию');
   renderQA();
-  const bar = isShared() && ui.tab !== 'cats' ? `<div class="spacebar" onclick="App.space('me')">${icon('heart', 16)}<b>Общий бюджет</b>${partners().length ? `<span>с ${esc(partners().map(p => p.name).join(', '))}</span>` : ''}<i>к моим →</i></div>` : '';
+  const bar = isShared() && ui.tab !== 'cats' && ui.tab !== 'notes' ? `<div class="spacebar" onclick="App.space('me')">${icon('heart', 16)}<b>Общий бюджет</b>${partners().length ? `<span>с ${esc(partners().map(p => p.name).join(', '))}</span>` : ''}<i>к моим →</i></div>` : '';
   document.documentElement.dataset.space = ui.space;
-  $('#view').innerHTML = bar + ({ops:viewOps, an:viewAn, acc:viewAcc, cats:viewCats})[ui.tab]();
+  $('#view').innerHTML = bar + ({ops:viewOps, an:viewAn, acc:viewAcc, cats:viewCats, notes:viewNotes})[ui.tab]();
   if (ui.tab === 'ops') renderOpsList();
+}
+
+/* ================= Заметки =================
+   Свои мысли о финансах. Хранятся в облаке Telegram (ключ notes), общие для обоих бюджетов.
+   Первая строка заметки — ее заголовок в списке. */
+const noteTitle = n => (n.text.split('\n').find(l => l.trim()) || 'Без названия').trim();
+const noteDate = ts => { const d = new Date(ts), t = todayStr(), ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  return ds === t ? 'сегодня, ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : shortDate(ds); };
+function viewNotes() {
+  const words = noYo(ui.noteQ || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const all = [...D.notes].sort((a, b) => (b.upd || 0) - (a.upd || 0));
+  const list = all.filter(n => words.every(w => noYo(n.text).toLowerCase().includes(w)));
+  let h = `<h3 style="margin-top:4px">Мысли о финансах</h3>`;
+  if (all.length > 3) h += `<div class="sbar"><div class="searchbox">${icon('search', 18)}<input class="search" type="search" placeholder="Поиск по заметкам" value="${esc(ui.noteQ || '')}" oninput="App.noteSearch(this.value)"></div></div>`;
+  h += `<div id="notesList">${notesList(list, all.length)}</div>`;
+  return h;
+}
+function notesList(list, total) {
+  if (!total) return `<div class="empty">Здесь можно записывать мысли о деньгах: планы, цели, выводы за месяц.<br>Нажмите «+», чтобы создать заметку.</div>`;
+  if (!list.length) return `<div class="empty">Ничего не найдено</div>`;
+  return `<div class="card">` + list.map(n => {
+    const title = noteTitle(n), rest = n.text.slice(n.text.indexOf(title) + title.length).trim();
+    return `<div class="nt" onclick="App.editNote('${n.id}')"><b>${esc(title)}</b>${rest ? `<p>${esc(rest)}</p>` : ''}<div class="hint">${noteDate(n.upd || n.created)}</div></div>`;
+  }).join('') + `</div>`;
+}
+function noteSearch(v) { ui.noteQ = v; const all = D.notes, words = noYo(v).toLowerCase().split(/\s+/).filter(Boolean);
+  $('#notesList').innerHTML = notesList([...all].sort((a, b) => (b.upd || 0) - (a.upd || 0)).filter(n => words.every(w => noYo(n.text).toLowerCase().includes(w))), all.length); }
+let noteId = null;
+function editNote(id) {
+  noteId = id || null;
+  const n = id && D.notes.find(x => x.id === id);
+  openSheet(() => sheetHead(n ? 'Заметка' : 'Новая заметка') +
+    `<textarea id="noteArea" class="notearea" placeholder="Например: к марту отложить 100 000 ₽ на отпуск">${esc(n ? n.text : '')}</textarea>
+    ${n ? `<div class="hint" style="margin:6px 4px 0">Создана ${noteDate(n.created)}${n.upd && n.upd !== n.created ? ` · изменена ${noteDate(n.upd)}` : ''}</div>` : ''}
+    <button class="btn" onclick="App.saveNote()">Сохранить</button>
+    ${n ? `<button class="btn danger" onclick="App.delNote()">Удалить заметку</button>` : ''}`);
+  if (!n) setTimeout(() => { const a = $('#noteArea'); a && a.focus(); }, 250);
+}
+function saveNote() {
+  const text = noYo($('#noteArea').value).replace(/\s+$/, '');
+  if (!text.trim()) return toast('Заметка пустая');
+  const now = Date.now(), old = noteId && D.notes.find(x => x.id === noteId);
+  const n = old ? {...old, text, upd:old.text === text ? old.upd : now} : {id:uid(), text, created:now, upd:now};
+  D.notes = D.notes.filter(x => x.id !== n.id).concat(n);
+  syncColl('notes', [n]);
+  back(); render(); toast(old ? 'Заметка сохранена' : 'Заметка добавлена');
+}
+async function delNote() {
+  if (!noteId || !await ask('Удалить заметку? Восстановить ее будет нельзя.')) return;
+  D.notes = D.notes.filter(x => x.id !== noteId);
+  syncColl('notes', [], [noteId]);
+  back(); render(); toast('Заметка удалена');
 }
 
 function txRow(t, mv) {
@@ -1813,7 +1876,7 @@ function useSuggestion(i) {
 }
 function renderQA() {
   // Сверху вниз: предложения частых расходов, затем «Порядок», затем «Наверх»
-  _sugg = ui.tab === 'cats' ? [] : suggestions();
+  _sugg = ui.tab === 'cats' || ui.tab === 'notes' ? [] : suggestions();
   const items = _sugg.map((sg, i) => ({fn:`App.useSuggestion(${i})`, sugg:true, label:`<b>${esc(sg.title)}</b>`, ic:catBadge(catById(sg.cat))}));
   if (ui.tab === 'ops') items.push({k:'order', label:ui.reorder ? 'Закончить порядок' : 'Порядок операций', ic:'sort', on:ui.reorder});
   if (ui.tab === 'acc' && !locked() && !ui.pinSetup) items.push({k:'order', label:ui.accReorder ? 'Закончить порядок' : 'Порядок счетов', ic:'sort', on:ui.accReorder});
@@ -2311,7 +2374,7 @@ function exportCSV() {
 }
 function backup() {
   const me = spaceOf('me'), sh = spaceOf('sh');
-  showText('Резервная копия', JSON.stringify({app:'fin', v:2, date:todayStr(), accounts:me.accounts, cats:D.cats, tx:me.tx, shared:{accounts:sh.accounts, tx:sh.tx}}),
+  showText('Резервная копия', JSON.stringify({app:'fin', v:2, date:todayStr(), accounts:me.accounts, cats:D.cats, tx:me.tx, shared:{accounts:sh.accounts, tx:sh.tx}, notes:D.notes}),
     'Скопируйте этот текст и сохраните его, например в «Избранном» Telegram. Из копии можно восстановить все данные.');
 }
 function restore() {
@@ -2330,7 +2393,8 @@ async function doRestore() {
     shMonths.forEach(m => { const list = SP.sh.tx.filter(t => t.date.slice(0,7) === m); Store.save(monthKey(m, 'sh'), list.length ? list : null); });
   }
   const months = new Set([...D.tx, ...data.tx].map(t => t.date.slice(0,7)));
-  D = {accounts:data.accounts, cats:data.cats, tx:data.tx, settings:D.settings || []};
+  D = {accounts:data.accounts, cats:data.cats, tx:data.tx, settings:D.settings || [], notes:Array.isArray(data.notes) ? data.notes : D.notes};
+  if (Array.isArray(data.notes)) Store.save('notes', data.notes.length ? data.notes : null);
   // Восстановление — намеренная полная замена, без слияния
   Store.save('accounts', D.accounts); Store.save('cats', D.cats);
   months.forEach(m => { const list = D.tx.filter(t => t.date.slice(0,7) === m); Store.save(monthKey(m, 'me'), list.length ? list : null); });
@@ -2339,6 +2403,8 @@ async function doRestore() {
 
 /* ================= Связка с кнопками ================= */
 window.App = {
+  fab() { if (ui.tab === 'notes') editNote(null); else newTx(); },
+  editNote, saveNote, delNote, noteSearch,
   newTx, editTx, saveTx, delTx, dtype, pickRef, df, accView,
   moveCat, moveTx, moveAcc, pick,
   toggleHidden(type) { if (typeof ui.showHidden !== 'object' || !ui.showHidden) ui.showHidden = {}; ui.showHidden[type] = !ui.showHidden[type]; render(); },
@@ -2421,7 +2487,7 @@ async function init() {
     const res = await Store.loadAll();
     if (!res) { seed(); await Store.save('accounts', D.accounts); await Store.save('cats', D.cats); }
     else {
-      D = {accounts:res.accounts || [], cats:res.cats || [], tx:[], settings:res.settings || []};
+      D = {accounts:res.accounts || [], cats:res.cats || [], tx:[], settings:res.settings || [], notes:res.notes || []};
       const shTx = [];
       for (const [k, v] of Object.entries(res)) if (Array.isArray(v)) { if (k.startsWith('tx_')) D.tx.push(...v); else if (k.startsWith('sh_tx_')) shTx.push(...v); }
       SP.sh = {accounts:res.sh_accounts || [], tx:shTx};
