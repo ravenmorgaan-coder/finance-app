@@ -71,32 +71,32 @@ html[data-theme="asia"] #tabs button.active{color:var(--red)}
 /* Пастель: приглушаем яркие цвета категорий и счетов (кольца, полоски, значки) */
 html[data-theme="asia"] .dsvg g, html[data-theme="asia"] .bar i, html[data-theme="asia"] .lg i, html[data-theme="asia"] .ic.cat, html[data-theme="asia"] .wbar i, html[data-theme="asia"] .row > .ic[style]{filter:saturate(.6) brightness(1.04)}
 html[data-theme="asia"] .seg button.on.t-expense, html[data-theme="asia"] .seg button.on.t-income, html[data-theme="asia"] .seg button.on.t-refund{color:#fff}
-/* ===== Тема «Сад»: спокойный темно-зеленый (мох, вода), акценты — розовая сакура и оранжевый карп ===== */
+/* ===== Тема «Сад» (матча): светлая — кремовый фон, белые плашки, зеленый чай матча в акцентах, розовая сакура ===== */
 html[data-theme="garden"]{
-  color-scheme:dark;
-  --bg:#070d0c; --card:rgba(30,56,47,.62); --card2:#1c3a30; --sheet:#132a23;
-  --text:#eef3e6; --hint:#93ab9c; --accent:#f4b3c6; --accent-text:#2a1520;
-  --line:rgba(205,235,200,.09); --red:#ff8a7a; --green:#9fd98a; --orange:#f2884b; --blue:#8fd0d6;
-  --soft:rgba(205,235,200,.08); --track:rgba(205,235,200,.10); --pop:#1c3a30;
-  --toast:#2b4a3e; --toast-text:var(--text); --tabs:rgba(14,30,25,.92);
-  --dim:rgba(4,12,9,.62); --dim2:rgba(4,12,9,.35);
-  --fab:linear-gradient(140deg,#f6a86b 0%,#f2884b 50%,#e0603f 100%); --fab-text:#ffffff; --fab-glow:rgba(242,136,75,.4);
+  color-scheme:light;
+  --bg:#f3eee4; --card:rgba(255,253,248,.92); --card2:#ece5d8; --sheet:#f8f4ec;
+  --text:#2d3a2f; --hint:#7d8579; --accent:#6f8f5a; --accent-text:#ffffff;
+  --line:rgba(45,58,47,.10); --red:#d0604f; --green:#5f8f52; --orange:#d98a4a; --blue:#5f89a8;
+  --soft:rgba(45,58,47,.06); --track:rgba(45,58,47,.08); --pop:#fffdf8;
+  --toast:#2d3a2f; --toast-text:#f8f4ec; --tabs:rgba(250,247,240,.96);
+  --dim:rgba(30,38,30,.36); --dim2:rgba(30,38,30,.18);
+  --fab:linear-gradient(140deg,#f3a3b8,#e9829f); --fab-text:#ffffff; --fab-glow:rgba(233,130,159,.35);
   --bgimg:
-    radial-gradient(90% 45% at 100% -5%, rgba(244,179,198,.10) 0%, rgba(244,179,198,0) 60%),
-    radial-gradient(80% 45% at -10% 40%, rgba(110,170,120,.10) 0%, rgba(110,170,120,0) 60%),
-    radial-gradient(100% 50% at 110% 105%, rgba(242,136,75,.08) 0%, rgba(242,136,75,0) 60%),
-    linear-gradient(170deg, #12241f 0%, #0d1b17 45%, #091412 80%, #070f0d 100%);
+    radial-gradient(80% 40% at 105% -5%, rgba(240,160,185,.28) 0%, rgba(240,160,185,0) 60%),
+    radial-gradient(80% 40% at -10% 100%, rgba(140,175,110,.22) 0%, rgba(140,175,110,0) 60%),
+    linear-gradient(180deg,#f7f2e8,#efe8db);
 }
-html[data-theme="garden"] .card{border:1px solid rgba(205,235,200,.10)}
-html[data-theme="garden"] #tabs{border-top:1px solid rgba(205,235,200,.12)}
+html[data-theme="garden"] .card{border:1px solid rgba(45,58,47,.08);box-shadow:0 1px 3px rgba(45,58,47,.05)}
+html[data-theme="garden"] .mnav button, html[data-theme="garden"] .chip, html[data-theme="garden"] .seg, html[data-theme="garden"] .search, html[data-theme="garden"] .mv.tall, html[data-theme="garden"] .datefield, html[data-theme="garden"] .selfield{border:1px solid rgba(45,58,47,.09)}
+html[data-theme="garden"] #tabs{border-top:1px solid rgba(45,58,47,.10)}
 html[data-theme="garden"] #tabs button.active{color:var(--accent)}
-html[data-theme="garden"] h3{display:flex;align-items:center;gap:8px}
-html[data-theme="garden"] h3::before{content:"";width:9px;height:9px;border-radius:0 60% 0 60%;background:var(--accent);transform:rotate(-20deg);flex:none}
-html[data-theme="garden"] .btn:not(.danger):not(.sec), html[data-theme="garden"] .chip.on, html[data-theme="garden"] .seg button.on:not(.t-expense):not(.t-income):not(.t-refund){background:var(--accent);color:var(--accent-text)}
-html[data-theme="garden"] .qa-main{color:var(--green);border-color:rgba(159,217,138,.3)}
-html[data-theme="garden"] #qa.open .qa-main{background:var(--green);color:#10241c}
-html[data-theme="garden"] .day{color:#d6e2da;text-shadow:0 1px 6px rgba(0,0,0,.8)}
-html[data-theme="garden"] h3, html[data-theme="garden"] .mnav b, html[data-theme="garden"] .hint.pad{text-shadow:0 1px 6px rgba(0,0,0,.8)}
+html[data-theme="garden"] .qa-main{color:var(--accent);border-color:rgba(111,143,90,.3);box-shadow:0 4px 14px rgba(45,58,47,.12)}
+html[data-theme="garden"] .qa-item span, html[data-theme="garden"] .qa-item i{border-color:rgba(45,58,47,.10)}
+html[data-theme="garden"] #qa.open .qa-main{background:var(--accent);color:#fff}
+html[data-theme="garden"] h3{display:flex;align-items:center;gap:8px;color:var(--text)}
+html[data-theme="garden"] h3::before{content:"";width:9px;height:9px;border-radius:0 60% 0 60%;background:#e9829f;transform:rotate(-20deg);flex:none}
+html[data-theme="garden"] .day{color:#6f7a6c}
+html[data-theme="garden"] .seg button.on.t-expense, html[data-theme="garden"] .seg button.on.t-income, html[data-theme="garden"] .seg button.on.t-refund{color:#fff}
 html{background:var(--bg)}
 body{background:transparent}
 /* Фон-градиент лежит на отдельном неподвижном слое: так он не «едет» при прокрутке на телефоне */
@@ -1840,7 +1840,7 @@ function accView(id) {
 function viewCats() {
   const cur = themeSetting();
   const sw = (t, colors) => `<span class="tsw">${colors.map(c => `<i style="background:${c}"></i>`).join('')}</span>`;
-  let h = `<div class="card themes">${[['default', 'Фиолетовая', ['#1a0d33', '#b9a2ff', '#2a1d4d']], ['asia', 'Азия', ['#f3eee3', '#4f6d8f', '#d4705f']], ['garden', 'Сад', ['#17302a', '#f4b3c6', '#f2884b']]].map(([t, name, colors]) =>
+  let h = `<div class="card themes">${[['default', 'Фиолетовая', ['#1a0d33', '#b9a2ff', '#2a1d4d']], ['asia', 'Азия', ['#f3eee3', '#4f6d8f', '#d4705f']], ['garden', 'Матча', ['#f3eee4', '#6f8f5a', '#e9829f']]].map(([t, name, colors]) =>
       `<button class="tbtn ${cur === t ? 'on' : ''}" onclick="App.setTheme('${t}')">${sw(t, colors)}<span>${name}</span></button>`).join('')}</div>`;
   h += seg('catTab', [['expense','Расходы'],['income','Доходы']]) + '<div class="card">';
   const ps = parents(ui.catTab);
@@ -2494,7 +2494,7 @@ window.App = {
 const THEMES = {
   default:{name:'Фиолетовая', head:'#1a0d33', bg:'#0d0619', bottom:'#160d2c'},
   asia:{name:'Азия', head:'#f7f3ea', bg:'#f3eee3', bottom:'#faf6ee'},
-  garden:{name:'Сад', head:'#17302a', bg:'#0c1915', bottom:'#0e1e19'},
+  garden:{name:'Матча', head:'#f7f2e8', bg:'#f3eee4', bottom:'#faf7f0'},
 };
 /* Выбранная тема хранится в облаке Telegram (одинаковая на телефоне и компьютере)
    и дублируется на устройстве — чтобы при запуске тема включалась сразу, еще до загрузки данных. */
