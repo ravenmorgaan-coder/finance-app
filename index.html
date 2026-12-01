@@ -211,6 +211,24 @@ html[data-space="sh"] #fab{background:#f08aa8;color:#fff;box-shadow:0 6px 24px r
 .datefield{position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;margin-top:4px;padding:10px 12px;font-size:16px;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:10px;cursor:pointer}
 .panel .datefield{background:var(--card2)}
 .datefield .i{color:var(--hint);flex:none}
+.cal-head{display:flex;align-items:center;justify-content:space-between;margin:2px 0 10px}
+.cal-head b{font-size:17px}
+.cal-head button{border:0;background:var(--card2);color:var(--text);width:40px;height:36px;border-radius:10px;cursor:pointer;display:grid;place-items:center}
+.cal-wd,.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center}
+.cal-wd span{font-size:12px;color:var(--hint);padding:4px 0}
+.cal-wd span:nth-child(n+6){color:var(--red);opacity:.8}
+.cal-d{aspect-ratio:1;max-height:46px;border:0;border-radius:50%;background:transparent;color:var(--text);font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center;margin:0 auto;width:100%;max-width:46px}
+.cal-d.today{box-shadow:inset 0 0 0 1.5px var(--accent);color:var(--accent);font-weight:600}
+.cal-d.on{background:var(--accent);color:var(--accent-text);font-weight:600;box-shadow:none}
+.cal-quick{display:flex;gap:8px;margin-top:14px}
+.cal-quick .btn{margin:0;flex:1}
+#dlg{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;padding:24px;background:var(--dim)}
+#dlg.open{display:flex}
+#dlg .box{width:100%;max-width:340px;background:var(--sheet);border-radius:18px;padding:20px 18px 16px;box-shadow:0 12px 40px rgba(0,0,0,.25);animation:up .18s ease}
+#dlg .msg{font-size:16px;line-height:1.4;color:var(--text);margin-bottom:16px}
+#dlg .btns{display:flex;gap:8px}
+#dlg .btns .btn{margin:0;flex:1}
+#dlg .btn.red{background:var(--red);color:#fff}
 .datefield input{position:absolute!important;inset:0;width:100%!important;height:100%;opacity:0;margin:0!important;padding:0!important;border:0!important;cursor:pointer;-webkit-appearance:none;appearance:none}
 .datebar .mini{padding:10px 12px;background:var(--card)}
 .spark{display:block;width:100%;height:120px}
@@ -352,6 +370,7 @@ label>input,label>select,label>textarea{margin-top:4px}
 </nav>
 <div id="sheet" class="hidden"><div class="backdrop" onclick="App.back()"></div><div class="panel" id="panel"></div></div>
 <div id="toast"></div>
+<div id="dlg" onclick="if(event.target===this)App.dlgAns(false)"><div class="box"><div class="msg" id="dlgMsg"></div><div class="btns"><button class="btn sec" onclick="App.dlgAns(false)">Отмена</button><button class="btn" id="dlgOk" onclick="App.dlgAns(true)">Да</button></div></div></div>
 
 <script>
 'use strict';
@@ -400,7 +419,9 @@ const dayLabel = d => { const dt = new Date(+d.slice(0,4), +d.slice(5,7)-1, +d.s
 const shortDate = d => `${d.slice(8,10)}.${d.slice(5,7)}.${d.slice(2,4)}`;
 const ruDate = d => d ? `${d.slice(8,10)}.${d.slice(5,7)}.${d.slice(0,4)}` : 'Выберите дату';
 // Поле даты, которое всегда показывает ДД.ММ.ГГГГ, независимо от языка телефона
-const dateField = (val, onchange) => `<span class="datefield"><span>${ruDate(val)}</span>${icon('cal', 18)}<input type="date" value="${esc(val)}" onclick="try{this.showPicker()}catch(e){}" onchange="${onchange}"></span>`;
+/* Поле даты: по нажатию открывается свой календарь (не системный). onchange — код с this.value, как у обычного поля */
+const dateField = (val, onchange) =>
+  `<span class="datefield" onclick="App.openCal('${esc(val)}', ${JSON.stringify(onchange).replace(/"/g, '&quot;')})"><span>${ruDate(val)}</span>${icon('cal', 18)}</span>`;
 const parseAmount = v => { const n = parseFloat(String(v).replace(/[\s ]/g,'').replace(',', '.')); return isFinite(n) ? n : NaN; };
 
 const TYPES = {expense:'Расход', income:'Доход', transfer:'Перевод', refund:'Возврат'};
@@ -1100,12 +1121,13 @@ function txRow(t, mv) {
   } else {
     ico = t.type === 'refund' ? `<div class="ic" style="color:var(--orange)">${icon('refund', 20)}</div>` : catBadge(c);
     title = t.title || (c ? c.name : TYPES[t.type]);
-    const whoTag = t._sp === 'sh' ? `<span style="color:#e9829f;font-weight:600">♥ Общий${t.type === 'expense' || t.type === 'refund' ? ' · ' + esc(whoName(t.who)) : ''}</span> · `
+    const hrt = icon('heart', 12).replace('class="i"', 'class="i" style="display:inline-block;vertical-align:-1px;margin-right:2px"');   // контурное сердечко, как остальные иконки (символ ♥ на Android рисуется красным эмодзи)
+    const whoTag = t._sp === 'sh' ? `<span style="color:#e9829f;font-weight:600">${hrt}Общий${t.type === 'expense' || t.type === 'refund' ? ' · ' + esc(whoName(t.who)) : ''}</span> · `
       : t._sp === 'me' ? `<span style="color:var(--accent);font-weight:600">Из моих</span> · `
       : isShared() && (t.type === 'expense' || t.type === 'refund') ? `<span style="color:${!t.who || t.who === 'both' ? '#f08aa8' : 'var(--accent)'};font-weight:600">${esc(whoName(t.who))}</span> · `
       : isShared() && t.type === 'income' && t.who ? `<span style="color:var(--accent);font-weight:600">Взнос: ${t.who === 'me' ? 'я' : esc(whoName(t.who))}</span> · `
       : !isShared() && t.type === 'expense' && t.who && t.who !== 'me' ? `<span style="color:#f08aa8;font-weight:600">Трата: ${esc(whoName(t.who))}</span> · `
-      : t.link && !isShared() ? `<span style="color:#f08aa8;font-weight:600">♥ в общий</span> · ` : '';
+      : t.link && !isShared() ? `<span style="color:#f08aa8;font-weight:600">${hrt}в общий</span> · ` : '';
     sub = `${whoTag}${esc(catPath(t.cat) || 'Без категории')} · ${esc(accName(t.acc))}`;
     const out = t.type === 'expense' || isIncRefund(t);
     const sg = out ? '−' : '+';
@@ -1655,10 +1677,11 @@ function usageBlock() {
 }
 
 /* Потрачено за день: расходы этого дня (переводы между своими счетами и взносы в общий бюджет не считаются).
+   Траты с ваших валютных карт из второго бюджета тоже считаются — деньги ушли с карты в любом случае.
    Без счета — по всем счетам в рублях; со счетом — только с него, в валюте счета. */
 function daySpent(date, accId) {
   let sum = 0;
-  for (const t of D.tx) if (t.type === 'expense' && t.date === date && !(t.link && t.linkTo) && (!accId || t.acc === accId)) sum += accId ? accAmtOf(t) : rubOf(t);
+  for (const t of D.tx.concat(crossTx())) if (t.type === 'expense' && t.date === date && !(t.link && t.linkTo) && (!accId || t.acc === accId)) sum += accId ? accAmtOf(t) : rubOf(t);
   return r2(sum);
 }
 const spentLine = (v, cur, label) => `<div class="spent"><span>${label}</span><b style="color:${v > 0 ? 'var(--red)' : 'var(--hint)'}">${v > 0 ? money(v, '−', cur) : '0 ' + CURS[cur || 'RUB'].s}</b></div>`;
@@ -1973,11 +1996,47 @@ function back() { stack.pop(); showSheet(); }
 
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2200); }
 function haptic(type) { try { IN_TG && TG.HapticFeedback.notificationOccurred(type); } catch (e) {} }
+/* Свое окно подтверждения (вместо системного). Для «Удалить / Отключить / Заменить» кнопка красная и с этим словом */
+let _dlgRes = null;
 function ask(msg) {
   return new Promise(res => {
-    try { if (IN_TG && TG.isVersionAtLeast('6.2')) return TG.showConfirm(msg, ok => res(!!ok)); } catch (e) {}
-    res(window.confirm(msg));
+    if (_dlgRes) _dlgRes(false);
+    _dlgRes = res;
+    const m = String(msg).match(/^(Удалить|Отключить|Заменить)/), ok = $('#dlgOk');
+    $('#dlgMsg').textContent = msg;
+    ok.textContent = m ? m[1] : 'Да';
+    ok.className = 'btn' + (m ? ' red' : '');
+    $('#dlg').classList.add('open');
+    try { IN_TG && TG.HapticFeedback.impactOccurred('light'); } catch (e) {}
   });
+}
+function dlgAns(v) { $('#dlg').classList.remove('open'); const r = _dlgRes; _dlgRes = null; if (r) r(v); }
+
+/* Свой календарь: месяц с неделями с понедельника, сегодня обведено, выбранный день закрашен */
+let cal = null;
+function openCal(val, code) {
+  const v = val || todayStr();
+  cal = {val:v, view:v.slice(0,7), code};
+  openSheet(calView);
+}
+function calView() {
+  const m = cal.view, y = +m.slice(0,4), mo = +m.slice(5,7) - 1;
+  const first = (new Date(y, mo, 1).getDay() + 6) % 7, days = new Date(y, mo + 1, 0).getDate(), today = todayStr();
+  let g = '';
+  for (let i = 0; i < first; i++) g += '<span></span>';
+  for (let d = 1; d <= days; d++) {
+    const ds = `${m}-${pad(d)}`;
+    g += `<button class="cal-d ${ds === cal.val ? 'on' : ''} ${ds === today ? 'today' : ''}" onclick="App.calPick('${ds}')">${d}</button>`;
+  }
+  const yest = (() => { const t = new Date(); t.setDate(t.getDate() - 1); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; })();
+  return sheetHead('Дата') + `<div class="cal-head"><button onclick="App.calMove(-1)" aria-label="Предыдущий месяц">${icon('left', 18)}</button><b>${monthLabel(m)}</b><button onclick="App.calMove(1)" aria-label="Следующий месяц">${icon('right', 18)}</button></div>
+    <div class="cal-wd">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(w => `<span>${w}</span>`).join('')}</div>
+    <div class="cal-grid">${g}</div>
+    <div class="cal-quick"><button class="btn sec" onclick="App.calPick('${yest}')">Вчера</button><button class="btn sec" onclick="App.calPick('${today}')">Сегодня</button></div>`;
+}
+function calPick(ds) {
+  const code = cal.code; cal = null; back();
+  try { new Function('value', code.replace(/this\.value/g, 'value'))(ds); } catch (e) { console.error(e); }
 }
 
 /* ================= Окна выбора (вместо системных списков) ================= */
@@ -2002,7 +2061,7 @@ function pickAcc(field) {
   const items = list.map(a => ({v:a.id, label:esc(a.name), sub:`${ACC_TYPE_ONE[a.type]}${a.archived ? ' · скрытый' : ''}${isShared() && isThru(a) ? ' · сквозная' : ''}${locked() ? '' : ' · ' + signed(b[a.id] || 0, a.cur || 'RUB')}`, ic:accIc(a)}));
   // В «Моих» при переводе можно выбрать счет общего бюджета — тогда это взнос в общие деньги
   if (field === 'to' && !isShared()) spaceOf('sh').accounts.filter(a => !a.archived && !isThru(a)).forEach(a =>
-    items.push({v:a.id, label:`♥ ${esc(a.name)}`, sub:`Общий бюджет · ${ACC_TYPE_ONE[a.type]} · ${CURS[a.cur || 'RUB'].s}`, ic:`<div class="ic" style="color:#f08aa8;background:#f08aa822">${icon('heart', 20)}</div>`}));
+    items.push({v:a.id, label:esc(a.name), sub:`Общий бюджет · ${ACC_TYPE_ONE[a.type]} · ${CURS[a.cur || 'RUB'].s}`, ic:`<div class="ic" style="color:#f08aa8;background:#f08aa822">${icon('heart', 20)}</div>`}));
   openPicker(field === 'to' ? 'Куда' : 'Счет', items, sel, v => df(field, v));
 }
 function pickCur(target) {
@@ -2482,7 +2541,8 @@ async function doRestore() {
 window.App = {
   fab() { if (ui.tab === 'notes') editNote(null); else newTx(); },
   editNote, saveNote, delNote, noteSearch,
-  newTx, editTx, openOther, saveTx, delTx, dtype, pickRef, df, accView,
+  newTx, editTx, openOther, dlgAns, openCal, calPick,
+  calMove(k) { cal.view = shiftMonth(cal.view, k); showSheet(); }, saveTx, delTx, dtype, pickRef, df, accView,
   moveCat, moveTx, moveAcc, pick,
   toggleHidden(type) { if (typeof ui.showHidden !== 'object' || !ui.showHidden) ui.showHidden = {}; ui.showHidden[type] = !ui.showHidden[type]; render(); },
   toggleAccReorder() { ui.accReorder = !ui.accReorder; render(); }, pickAcc, pickCur,
