@@ -704,6 +704,8 @@ const curOf = t => t.cur || 'RUB';
 const rubOf = t => t.rub ?? t.amount;
 // На сколько операция меняет баланс счета (в валюте счета)
 const accAmtOf = t => t.accAmt ?? t.amount;
+// Операция в одной валюте, а счет — в другой (не рублевый): показываем и спрашиваем сумму в валюте счета
+const needAcc = d => d.type !== 'transfer' && !!d.acc && accCur(d.acc) !== 'RUB' && accCur(d.acc) !== (d.cur || 'RUB');
 // Сколько уже вернули по покупке — в валюте покупки
 const refundedSum = (id, exceptId) => {
   const o = txById(id); if (!o) return 0;
@@ -1054,7 +1056,7 @@ function editNote(id) {
   noteId = id || null;
   const n = id && D.notes.find(x => x.id === id), np = n ? noteParts(n) : {title:'', body:''};
   openSheet(() => sheetHead(n ? 'Заметка' : 'Новая заметка') +
-    `<input id="noteTitle" class="notetitle" placeholder="Заголовок" value="${esc(np.title)}" onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('noteArea').focus()}">
+    `<input id="noteTitle" class="notetitle" value="${esc(np.title)}" onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('noteArea').focus()}">
     <textarea id="noteArea" class="notearea" placeholder="Например: к марту отложить 100 000 ₽ на отпуск">${esc(np.body)}</textarea>
     ${n ? `<div class="hint" style="margin:6px 4px 0">Создана ${noteDate(n.created)}${n.upd && n.upd !== n.created ? ` · изменена ${noteDate(n.upd)}` : ''}</div>` : ''}
     <button class="btn" onclick="App.saveNote()">Сохранить</button>
@@ -1098,6 +1100,8 @@ function txRow(t, mv) {
     cls = out ? 'neg' : 'pos';
     amt = money(t.amount, sg, cur);
     if (cur !== 'RUB') small = money(rubOf(t), sg);
+    const aCur = accCur(t.acc);   // оплата картой в другой валюте: показываем и сколько списано со счета
+    if (t.accAmt != null && aCur !== 'RUB' && aCur !== cur) small = money(t.accAmt, sg, aCur) + (small ? ' · ' + small : '');
   }
   if (t.type === 'expense' || t.type === 'income') { const r = refundedSum(t.id); if (r > 0) extra = `<div class="tag">возвращено ${money(r, '', cur)} · чистый ${t.type === 'expense' ? 'расход' : 'доход'} ${money(t.amount - r, '', cur)}</div>`; }
   if (t.type === 'refund') { const o = t.ref && txById(t.ref); extra = `<div class="tag">${isIncRefund(t) ? 'возврат дохода' : 'возврат'}${o ? ` за «${esc(o.title || catPath(o.cat) || 'операцию')}» от ${shortDate(o.date)} (${money(o.amount, '', curOf(o))})` : ''}</div>`; }
@@ -2049,7 +2053,7 @@ function defaultAcc() {
 function newTx() {
   const acc = defaultAcc();
   if (!acc) { toast('Сначала добавьте счет'); ui.tab = 'acc'; render(); return; }
-  draft = {type:'expense', rk:'expense', who:isShared() ? 'both' : 'me', amount:'', cur:accCur(acc), curTouched:false, rub:'', rubManual:false, amount2:'', a2Manual:false,
+  draft = {type:'expense', rk:'expense', who:isShared() ? 'both' : 'me', amount:'', cur:accCur(acc), curTouched:false, rub:'', rubManual:false, accAmt:'', accManual:false, amount2:'', a2Manual:false,
     date:todayStr(), acc, to:'', cat:'', title:'', note:'', ref:''};
   openSheet(txForm); prepRates();
   setTimeout(() => { const i = $('#f_amount'); i && i.focus(); }, 250);
@@ -2064,6 +2068,7 @@ function editTx(id) {
   }
   draft = {...t, rk:t.rk || 'expense', who:t.who || (isShared() ? 'both' : 'me'), amount:String(t.amount), cur:curOf(t), curTouched:true,
     rub:t.rub != null ? String(t.rub) : '', rubManual:t.rub != null,
+    accAmt:t.accAmt != null ? String(t.accAmt) : '', accManual:t.accAmt != null && accCur(t.acc) !== 'RUB',
     amount2:t.amount2 != null ? String(t.amount2) : '', a2Manual:t.amount2 != null,
     to:t.to || '', cat:t.cat || '', title:t.title || '', note:t.note || '', ref:t.ref || ''};
   openSheet(txForm); prepRates();
@@ -2090,7 +2095,6 @@ function rateHint() {
   const parts = curs.map(line);
   if (parts.some(p => !p)) return 'Курс ЦБ не загрузился — введите сумму вручную.';
   let s = `Курс ЦБ${when}: ${parts.join(', ')}.`;
-  if (d.type !== 'transfer' && accCur(d.acc) !== d.cur && accCur(d.acc) !== 'RUB') s += ` Со счета в ${accCur(d.acc)} спишется по этому курсу.`;
   return s + ' Можно исправить сумму вручную, если банк посчитал иначе.';
 }
 function recalc() {
@@ -2100,6 +2104,11 @@ function recalc() {
     const r = Rates.get(d.date, d.cur);
     d.rub = r && amt > 0 ? String(r2(amt * r)) : '';
     const el = $('#f_rub'); if (el) el.value = d.rub;
+  }
+  if (needAcc(d) && !d.accManual) {   // сумма в валюте счета: рубли / курс валюты счета
+    const rub = d.cur === 'RUB' ? amt : parseAmount(d.rub), ra = Rates.get(d.date, accCur(d.acc));
+    d.accAmt = ra && rub > 0 ? String(r2(rub / ra)) : '';
+    const el = $('#f_acc'); if (el) el.value = d.accAmt;
   }
   if (d.type === 'transfer' && d.to && accCur(d.to) !== accCur(d.acc) && !d.a2Manual) {
     const ra = Rates.get(d.date, accCur(d.acc)), rb = Rates.get(d.date, accCur(d.to));
@@ -2120,6 +2129,10 @@ function txForm() {
       <label>Валюта${selField(`<span class="grow">${CURS[d.cur].s} ${d.cur}</span>`, 'App.pickCur()')}</label></div>`;
     if (d.cur !== 'RUB') {
       h += `<label>${accCur(d.acc) === 'RUB' ? 'В рублях — столько спишется / зачислится на счет' : 'В рублях (для аналитики)'}<input id="f_rub" inputmode="decimal" placeholder="0" value="${esc(d.rub)}" oninput="App.rubIn(this.value)"></label>`;
+    }
+    if (needAcc(d)) {
+      const out = d.type === 'expense' || (isR && d.rk === 'income');
+      h += `<label>${out ? 'Спишется со счета' : 'Зачислится на счет'}, ${sym(accCur(d.acc))} ${accCur(d.acc)}<input id="f_acc" inputmode="decimal" placeholder="0" value="${esc(d.accAmt)}" oninput="App.accIn(this.value)"></label>`;
     }
   }
   if (!isT && formCurs().length) h += `<div class="hint pad" id="rateHint">${rateHint()}</div>`;
@@ -2162,7 +2175,7 @@ function df(k, v) {
   const d = draft; d[k] = v;
   if (k === 'cur') d.curTouched = true;
   if (k === 'acc' && (!d.curTouched || d.type === 'transfer')) d.cur = accCur(v);
-  if (k === 'date' || k === 'cur' || k === 'acc' || k === 'to') { d.rubManual = false; d.a2Manual = false; }
+  if (k === 'date' || k === 'cur' || k === 'acc' || k === 'to') { d.rubManual = false; d.a2Manual = false; d.accManual = false; }
   showSheet(); prepRates();
 }
 function dtype(k) {
@@ -2236,7 +2249,11 @@ function saveTx() {
     }
     if (aCur !== cur) {
       if (aCur === 'RUB') t.accAmt = r2(rub);
-      else { const ra = Rates.get(d.date, aCur); if (!ra) return toast('Нет курса для валюты счета — попробуйте позже'); t.accAmt = r2(rub / ra); }
+      else {
+        const manual = parseAmount(d.accAmt);
+        if (manual > 0) t.accAmt = r2(manual);
+        else { const ra = Rates.get(d.date, aCur); if (!ra) return toast('Нет курса для валюты счета — укажите, сколько спишется со счета'); t.accAmt = r2(rub / ra); }
+      }
     }
     if (d.type === 'refund' && d.ref) t.ref = d.ref;
     if (d.type === 'refund' && d.rk === 'income') t.rk = 'income';
@@ -2468,7 +2485,8 @@ window.App = {
   refSearch(v) { refQ = v; const el = $('#refList'); if (el) el.innerHTML = refListHtml(); },
   pickRefId(id) { back(); pickRef(id); }, pickAccType, pickRefTx, pickParent, pickCat, setCat,
   amt(v) { draft.amount = v; recalc(); },
-  rubIn(v) { draft.rub = v; draft.rubManual = true; },
+  rubIn(v) { draft.rub = v; draft.rubManual = true; recalc(); },
+  accIn(v) { draft.accAmt = v; draft.accManual = true; },
   a2In(v) { draft.amount2 = v; draft.a2Manual = true; },
   accDate(v) { ui.accDate = v || todayStr(); render(); },
   histDate(v) { ui.accDate = v || todayStr(); render(); showSheet(); }, editAcc, saveAcc, delAcc, editCat, saveCat, delCat, catTx,
