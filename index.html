@@ -1127,7 +1127,7 @@ function txRow(t, mv) {
   } else {
     ico = t.type === 'refund' ? `<div class="ic" style="color:var(--orange)">${icon('refund', 20)}</div>` : catBadge(c);
     title = t.title || (c ? c.name : TYPES[t.type]);
-    const hrt = icon('heart', 12).replace('viewBox="0 0 24 24"', 'viewBox="4.6 6.2 14.8 14.2"').replace('class="i"', 'class="i" style="display:inline-block;width:.74em;height:.71em;vertical-align:0;margin-right:3px;stroke-width:2.6;overflow:visible"');   // контурное сердечко высотой с заглавную букву (символ ♥ на Android рисуется красным эмодзи)
+    const hrt = icon('heart', 12).replace('viewBox="0 0 24 24"', 'viewBox="3.4 5 17.2 16.6"').replace('class="i"', 'class="i" style="display:inline-block;width:.84em;height:.81em;vertical-align:-.07em;margin-right:2px;stroke-width:2.4"');   // контурное сердечко высотой с заглавную букву (символ ♥ на Android рисуется красным эмодзи)
     const whoTag = t._sp === 'sh' ? `<span style="color:#e9829f;font-weight:600">${hrt}Общий${t.type === 'expense' || t.type === 'refund' ? ' · ' + esc(whoName(t.who)) : ''}</span> · `
       : t._sp === 'me' ? `<span style="color:var(--accent);font-weight:600">Из моих</span> · `
       : isShared() && (t.type === 'expense' || t.type === 'refund') ? `<span style="color:${!t.who || t.who === 'both' ? '#f08aa8' : 'var(--accent)'};font-weight:600">${esc(whoName(t.who))}</span> · `
