@@ -733,9 +733,7 @@ async function delPartner() {
   back(); render();
 }
 // Режим поля: общий расход (общая/моя/партнера), личный расход (моя / партнера — оплачиваю я), взнос в общие деньги
-// Галочка «в моих расходах» — для общей траты, оплаченной вашей сквозной картой (трату партнера в свои не засчитать)
-const mineAllowed = d => isShared() && d.type === 'expense' && isThru(accById(d.acc)) && (!d.who || d.who === 'both' || d.who === 'me');
-// Какая часть общей траты засчитывается в «Мои»: своя — вся, общая — доля
+// Какая часть общей траты автоматически засчитывается в «Мои»: своя — вся, общая — доля, партнера — ничего
 const myShare = t => t.who === 'me' ? 1 : (!t.who || t.who === 'both') ? 1 / (partners().length + 1) : 0;
 const whoMode = d => isShared() ? (d.type === 'income' ? 'income' : 'shared') : 'personal';
 function pickWho() {
@@ -743,7 +741,7 @@ function pickWho() {
   let items;
   if (mode === 'shared') items = [{v:'both', label:whoLabel('both'), ic:`<div class="ic" style="color:#f08aa8;background:#f08aa822">${icon('heart', 20)}</div>`}, {v:'me', label:'Моя', ic:person}]
     .concat(partners().map(p => ({v:p.id, label:esc(p.name), ic:person})));
-  else if (mode === 'personal') items = [{v:'me', label:'Моя', ic:person}].concat(partners().map(p => ({v:p.id, label:`${esc(p.name)} — оплачиваю я`, sub:'не попадет в мою аналитику, будет в «Взаиморасчетах»', ic:person})));
+  else if (mode === 'personal') items = [{v:'me', label:'Моя', ic:person}].concat(partners().filter(p => p.id === draft.who).map(p => ({v:p.id, label:`${esc(p.name)} — оплачиваю я`, sub:'старая запись. Новые такие траты вносите в общем бюджете', ic:person})));
   else items = [{v:'me', label:'Мой взнос', ic:person}].concat(partners().map(p => ({v:p.id, label:`Взнос: ${esc(p.name)}`, ic:person})));
   items.push({v:'__add', label:'+ Добавить участника', ic:`<div class="ic">${icon('plus', 20)}</div>`});
   openPicker(mode === 'income' ? 'Чей взнос' : 'Чья трата', items, draft.who, v => { if (v === '__add') { editPartner(null, 'who'); return; } draft.who = v; showSheet(); });
@@ -908,7 +906,8 @@ const effDate = t => { if (t.type === 'refund' && t.ref) { const o = txById(t.re
 const analyze = inPeriod => analyzeBy(d => inPeriod(d.slice(0,7)));
 function analyzeBy(inRange) {
   const exp = {}, inc = {}; let refunds = 0;
-  const skip = t => !isShared() && t.who && t.who !== 'me' && (t.type === 'expense' || t.type === 'refund');   // траты партнера — не мои
+  // В «Моих» не считаем: взнос в общий бюджет (это перевод, а не трата) и старые траты партнера, оплаченные мной
+  const skip = t => !isShared() && ((t.link && t.linkTo) || (t.who && t.who !== 'me' && (t.type === 'expense' || t.type === 'refund')));
   for (const t of D.tx) {
     if (skip(t)) continue;
     if (t.type === 'expense' && inRange(t.date)) { const k = t.cat || '_none'; exp[k] = (exp[k] || 0) + rubOf(t); }
@@ -919,10 +918,22 @@ function analyzeBy(inRange) {
       else { exp[k] = (exp[k] || 0) - rubOf(t); refunds += rubOf(t); }
     }
   }
-  if (!isShared()) for (const t of spaceOf('sh').tx)   // общие траты со сквозной карты с галочкой «в моих расходах»
-    if (t.mine && t.type === 'expense' && inRange(t.date)) { const k = t.cat || '_none'; exp[k] = (exp[k] || 0) + rubOf(t) * myShare(t); }
+  if (!isShared()) for (const t of shareTx(inRange)) { const k = t.k; exp[k] = (exp[k] || 0) + t.v; if (t.v < 0) refunds -= t.v; }
   const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
   return {exp, inc, totalExp:sum(exp), totalInc:sum(inc), refunds};
+}
+// Ваша доля трат общего бюджета (с возвратами) — сама попадает в личную аналитику, категории и лимиты
+function shareTx(inRange) {
+  const sh = spaceOf('sh').tx, byId = new Map(sh.map(t => [t.id, t])), out = [];
+  for (const t of sh) {
+    if (t.type === 'expense' && inRange(t.date)) { const v = rubOf(t) * myShare(t); if (v) out.push({t, k:t.cat || '_none', v}); }
+    else if (t.type === 'refund' && !isIncRefund(t)) {
+      const o = t.ref && byId.get(t.ref), d = o ? o.date : t.date;
+      if (!inRange(d)) continue;
+      const v = rubOf(t) * myShare({who:t.who || (o && o.who)}); if (v) out.push({t, k:t.cat || (o && o.cat) || '_none', v:-v});
+    }
+  }
+  return out;
 }
 function rollup(map) {
   const g = {};
@@ -967,7 +978,7 @@ function txRow(t, mv) {
   } else {
     ico = t.type === 'refund' ? `<div class="ic" style="color:var(--orange)">${icon('refund', 20)}</div>` : catBadge(c);
     title = t.title || (c ? c.name : TYPES[t.type]);
-    const whoTag = isShared() && (t.type === 'expense' || t.type === 'refund') ? `<span style="color:${!t.who || t.who === 'both' ? '#f08aa8' : 'var(--accent)'};font-weight:600">${esc(whoName(t.who))}${t.mine ? ' · в моих' : ''}</span> · `
+    const whoTag = isShared() && (t.type === 'expense' || t.type === 'refund') ? `<span style="color:${!t.who || t.who === 'both' ? '#f08aa8' : 'var(--accent)'};font-weight:600">${esc(whoName(t.who))}</span> · `
       : isShared() && t.type === 'income' && t.who ? `<span style="color:var(--accent);font-weight:600">Взнос: ${t.who === 'me' ? 'я' : esc(whoName(t.who))}</span> · `
       : !isShared() && t.type === 'expense' && t.who && t.who !== 'me' ? `<span style="color:#f08aa8;font-weight:600">Трата: ${esc(whoName(t.who))}</span> · `
       : t.link && !isShared() ? `<span style="color:#f08aa8;font-weight:600">♥ в общий</span> · ` : '';
@@ -1516,11 +1527,11 @@ function usageBlock() {
     <div class="hint" style="margin-top:8px">${NF.format(Math.round(u.bytes / 1024))} КБ данных · ${(() => { const n = spaceOf('me').tx.length + spaceOf('sh').tx.length; return n + ' ' + plural(n, 'операция', 'операции', 'операций'); })()}${u.monthsLeft != null ? `. При нынешнем темпе места хватит примерно на ${fmtLeft(u.monthsLeft)}` : ''}.</div></div>`;
 }
 
-/* Потрачено за день: расходы этого дня (переводы между своими счетами не считаются).
+/* Потрачено за день: расходы этого дня (переводы между своими счетами и взносы в общий бюджет не считаются).
    Без счета — по всем счетам в рублях; со счетом — только с него, в валюте счета. */
 function daySpent(date, accId) {
   let sum = 0;
-  for (const t of D.tx) if (t.type === 'expense' && t.date === date && (!accId || t.acc === accId)) sum += accId ? accAmtOf(t) : rubOf(t);
+  for (const t of D.tx) if (t.type === 'expense' && t.date === date && !(t.link && t.linkTo) && (!accId || t.acc === accId)) sum += accId ? accAmtOf(t) : rubOf(t);
   return r2(sum);
 }
 const spentLine = (v, cur, label) => `<div class="spent"><span>${label}</span><b style="color:${v > 0 ? 'var(--red)' : 'var(--hint)'}">${v > 0 ? money(v, '−', cur) : '0 ' + CURS[cur || 'RUB'].s}</b></div>`;
@@ -2023,13 +2034,12 @@ function txForm() {
         <div class="hint pad" id="rateHint">${rateHint()}</div>`;
     }
   } else {
-    if (!isShared() && d.type === 'expense' && partners().length) h += `<label>Чья трата${selField(`<div class="ic">${icon('baby', 18)}</div><span class="grow">${!d.who || d.who === 'me' || d.who === 'both' ? 'Моя' : esc(whoName(d.who)) + ' — оплачиваю я'}</span>`, 'App.pickWho()')}</label>`;
+    if (!isShared() && d.type === 'expense' && d.who && d.who !== 'me' && d.who !== 'both') h += `<label>Чья трата${selField(`<div class="ic">${icon('baby', 18)}</div><span class="grow">${!d.who || d.who === 'me' || d.who === 'both' ? 'Моя' : esc(whoName(d.who)) + ' — оплачиваю я'}</span>`, 'App.pickWho()')}</label>`;
     if (isShared() && d.type === 'income' && ownerOf(accById(d.acc)) === 'pool') h += `<label>Чей взнос${selField(`<div class="ic">${icon('baby', 18)}</div><span class="grow">${!d.who || d.who === 'me' || d.who === 'both' ? 'Мой взнос' : 'Взнос: ' + esc(whoName(d.who))}</span>`, 'App.pickWho()')}</label>`;
-    if (isShared() && (d.type === 'expense' || d.type === 'refund')) h += `<label>Чья трата${selField(`<div class="ic" style="${!d.who || d.who === 'both' ? 'color:#f08aa8;background:#f08aa822' : ''}">${icon(!d.who || d.who === 'both' ? 'heart' : 'baby', 18)}</div><span class="grow">${esc(whoLabel(d.who))}</span>`, 'App.pickWho()')}</label>`;
+    if (isShared() && (d.type === 'expense' || d.type === 'refund')) h += `<label>Чья трата${selField(`<div class="ic" style="${!d.who || d.who === 'both' ? 'color:#f08aa8;background:#f08aa822' : ''}">${icon(!d.who || d.who === 'both' ? 'heart' : 'baby', 18)}</div><span class="grow">${esc(whoLabel(d.who))}</span>`, 'App.pickWho()')}</label>
+      <div class="hint pad">${d.type === 'refund' ? 'Возврат уменьшит траты того, чья была покупка' : d.who === 'me' ? 'В ваших личных расходах учтется вся сумма' : !d.who || d.who === 'both' ? 'В ваших личных расходах учтется ' + (partners().length > 1 ? `ваша доля — 1/${partners().length + 1}` : 'половина') : 'В ваши личные расходы не попадет'}</div>`;
     h += `<label>Категория${selField(catInner(d.cat), 'App.pickCat()')}</label>
       <label>${d.type === 'expense' || (isR && d.rk === 'income') ? 'Счет списания' : 'Счет зачисления'}${selField(accInner(d.acc), "App.pickAcc('acc')")}</label>`;
-    if (mineAllowed(d)) h += `<label class="check" style="margin-top:12px"><input type="checkbox" ${d.mine ? 'checked' : ''} onchange="App.dr('mine',this.checked)"> Учитывать в моих личных расходах</label>
-      <div class="hint pad">${d.who === 'me' ? 'В «Моих» засчитается вся сумма' : 'В «Моих» засчитается ваша доля — ' + (partners().length > 1 ? `1/${partners().length + 1}` : 'половина')} — в аналитике, категориях и лимитах.</div>`;
   }
   h += `<label>Название<input placeholder="${isT ? 'Например: пополнение вклада' : isR ? 'Например: возврат билетов' : 'Например: билеты в Казань'}" value="${esc(d.title)}" oninput="App.d('title',this.value)"></label>
     <label>Заметка<textarea rows="2" placeholder="Необязательно" oninput="App.d('note',this.value)">${esc(d.note)}</textarea></label>
@@ -2121,7 +2131,6 @@ function saveTx() {
     if (d.type === 'refund' && d.ref) t.ref = d.ref;
     if (d.type === 'refund' && d.rk === 'income') t.rk = 'income';
     if (isShared() && (d.type === 'expense' || d.type === 'refund')) t.who = d.who || 'both';
-    if (mineAllowed(d) && d.mine) t.mine = true;
     if (!isShared() && d.type === 'expense' && d.who && d.who !== 'me' && d.who !== 'both') t.who = d.who;   // трата партнера, оплаченная мной
     if (isShared() && d.type === 'income' && ownerOf(accById(d.acc)) === 'pool') t.who = !d.who || d.who === 'both' ? 'me' : d.who;   // чей взнос
   }
@@ -2273,8 +2282,10 @@ function catTx(id, tree) {
         ? ((t.type === 'expense' && per(t.date.slice(0,7))) || (t.type === 'refund' && !isIncRefund(t) && per(effMonth(t))))
         : ((t.type === 'income' && per(t.date.slice(0,7))) || (isIncRefund(t) && per(effMonth(t)))))
       .filter(t => ids.has(catOf(t))).sort(sortTx);
+    const shared = !isShared() && ui.anType === 'expense' ? shareTx(d => per(d.slice(0,7))).filter(x => ids.has(x.k)).sort((a, b) => b.t.date.localeCompare(a.t.date)) : [];
+    const shRows = shared.length ? `<div class="hint" style="margin:14px 4px 0">Из общего бюджета · ваша доля</div><div class="card">` + shared.map(x => `<div class="row"><div class="ic" style="color:#f08aa8;background:#f08aa822">${icon('heart', 20)}</div><div class="mid"><div class="tt">${esc(x.t.title || catPath(x.k) || 'Без названия')}</div><div class="sub">${shortDate(x.t.date)} · ${x.v < 0 ? 'возврат' : 'всего ' + money(rubOf(x.t))}</div></div><div class="amt ${x.v < 0 ? 'pos' : 'neg'}">${money(Math.abs(x.v), x.v < 0 ? '+' : '−')}</div></div>`).join('') + '</div>' : '';
     const name = id === '_none' ? 'Без категории' : (catPath(id) + (!tree && childrenOf(id).length ? ' — общее' : ''));
-    return sheetHead(esc(name)) + catHistory(id, tree) + `<div class="hint" style="margin:4px 4px 0">Операции · ${ui.histSel ? monthLabel(ui.histSel) : periodLabel()}</div>` + (list.length ? groupByDay(list) : '<div class="empty">Нет операций</div>');
+    return sheetHead(esc(name)) + catHistory(id, tree) + `<div class="hint" style="margin:4px 4px 0">Операции · ${ui.histSel ? monthLabel(ui.histSel) : periodLabel()}</div>` + (list.length ? groupByDay(list) : shared.length ? '' : '<div class="empty">Нет операций</div>') + shRows;
   });
 }
 
