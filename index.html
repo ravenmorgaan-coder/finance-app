@@ -253,7 +253,8 @@ h3{font-size:15px;margin:18px 4px 8px}
 .nt b{display:block;font-size:15px;margin-bottom:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nt p{margin:0;color:var(--hint);font-size:13px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
 .nt .hint{margin-top:5px;font-size:11px}
-textarea.notearea{width:100%;min-height:52vh;font:inherit;font-size:16px;line-height:1.45;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px;outline:none;resize:vertical;-webkit-appearance:none;appearance:none}
+input.notetitle{width:100%;font:inherit;font-size:18px;font-weight:700;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-bottom:8px;outline:none;-webkit-appearance:none;appearance:none}
+textarea.notearea{width:100%;min-height:46vh;font:inherit;font-size:16px;line-height:1.45;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px;outline:none;resize:vertical;-webkit-appearance:none;appearance:none}
 
 #fab{position:fixed;right:16px;bottom:calc(72px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%;border:0;background:var(--fab);color:var(--fab-text);display:grid;place-items:center;box-shadow:0 6px 24px var(--fab-glow);z-index:11;cursor:pointer}
 /* Горячая кнопка над «+»: раскрывает быстрые действия */
@@ -981,14 +982,19 @@ function render() {
 
 /* ================= Заметки =================
    Свои мысли о финансах. Хранятся в облаке Telegram (ключ notes), общие для обоих бюджетов.
-   Первая строка заметки — ее заголовок в списке. */
-const noteTitle = n => (n.text.split('\n').find(l => l.trim()) || 'Без названия').trim();
+   У заметки отдельный заголовок (title) и текст. В старых заметках без заголовка им считается первая строка. */
+const noteParts = n => {
+  if (n.title != null) return {title:n.title, body:n.text || ''};
+  const t = n.text || '', i = t.search(/\S/); if (i < 0) return {title:'', body:''};
+  const e = t.indexOf('\n', i); return e < 0 ? {title:t.trim(), body:''} : {title:t.slice(i, e).trim(), body:t.slice(e + 1).trim()};
+};
+const noteHay = n => noYo((n.title || '') + ' ' + (n.text || '')).toLowerCase();
 const noteDate = ts => { const d = new Date(ts), t = todayStr(), ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   return ds === t ? 'сегодня, ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : shortDate(ds); };
 function viewNotes() {
   const words = noYo(ui.noteQ || '').toLowerCase().split(/\s+/).filter(Boolean);
   const all = [...D.notes].sort((a, b) => (b.upd || 0) - (a.upd || 0));
-  const list = all.filter(n => words.every(w => noYo(n.text).toLowerCase().includes(w)));
+  const list = all.filter(n => words.every(w => noteHay(n).includes(w)));
   let h = `<h3 style="margin-top:4px">Мысли о финансах</h3>`;
   if (all.length > 3) h += `<div class="sbar"><div class="searchbox">${icon('search', 18)}<input class="search" type="search" placeholder="Поиск по заметкам" value="${esc(ui.noteQ || '')}" oninput="App.noteSearch(this.value)"></div></div>`;
   h += `<div id="notesList">${notesList(list, all.length)}</div>`;
@@ -998,28 +1004,30 @@ function notesList(list, total) {
   if (!total) return `<div class="empty">Здесь можно записывать мысли о деньгах: планы, цели, выводы за месяц.<br>Нажмите «+», чтобы создать заметку.</div>`;
   if (!list.length) return `<div class="empty">Ничего не найдено</div>`;
   return `<div class="card">` + list.map(n => {
-    const title = noteTitle(n), rest = n.text.slice(n.text.indexOf(title) + title.length).trim();
-    return `<div class="nt" onclick="App.editNote('${n.id}')"><b>${esc(title)}</b>${rest ? `<p>${esc(rest)}</p>` : ''}<div class="hint">${noteDate(n.upd || n.created)}</div></div>`;
+    const {title, body} = noteParts(n);
+    return `<div class="nt" onclick="App.editNote('${n.id}')"><b>${esc(title || 'Без заголовка')}</b>${body ? `<p>${esc(body)}</p>` : ''}<div class="hint">${noteDate(n.upd || n.created)}</div></div>`;
   }).join('') + `</div>`;
 }
 function noteSearch(v) { ui.noteQ = v; const all = D.notes, words = noYo(v).toLowerCase().split(/\s+/).filter(Boolean);
-  $('#notesList').innerHTML = notesList([...all].sort((a, b) => (b.upd || 0) - (a.upd || 0)).filter(n => words.every(w => noYo(n.text).toLowerCase().includes(w))), all.length); }
+  $('#notesList').innerHTML = notesList([...all].sort((a, b) => (b.upd || 0) - (a.upd || 0)).filter(n => words.every(w => noteHay(n).includes(w))), all.length); }
 let noteId = null;
 function editNote(id) {
   noteId = id || null;
-  const n = id && D.notes.find(x => x.id === id);
+  const n = id && D.notes.find(x => x.id === id), np = n ? noteParts(n) : {title:'', body:''};
   openSheet(() => sheetHead(n ? 'Заметка' : 'Новая заметка') +
-    `<textarea id="noteArea" class="notearea" placeholder="Например: к марту отложить 100 000 ₽ на отпуск">${esc(n ? n.text : '')}</textarea>
+    `<input id="noteTitle" class="notetitle" placeholder="Заголовок" value="${esc(np.title)}" onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('noteArea').focus()}">
+    <textarea id="noteArea" class="notearea" placeholder="Например: к марту отложить 100 000 ₽ на отпуск">${esc(np.body)}</textarea>
     ${n ? `<div class="hint" style="margin:6px 4px 0">Создана ${noteDate(n.created)}${n.upd && n.upd !== n.created ? ` · изменена ${noteDate(n.upd)}` : ''}</div>` : ''}
     <button class="btn" onclick="App.saveNote()">Сохранить</button>
     ${n ? `<button class="btn danger" onclick="App.delNote()">Удалить заметку</button>` : ''}`);
-  if (!n) setTimeout(() => { const a = $('#noteArea'); a && a.focus(); }, 250);
+  if (!n) setTimeout(() => { const a = $('#noteTitle'); a && a.focus(); }, 250);
 }
 function saveNote() {
-  const text = noYo($('#noteArea').value).replace(/\s+$/, '');
-  if (!text.trim()) return toast('Заметка пустая');
+  const title = noYo($('#noteTitle').value).trim(), text = noYo($('#noteArea').value).replace(/\s+$/, '');
+  if (!title && !text.trim()) return toast('Заметка пустая');
   const now = Date.now(), old = noteId && D.notes.find(x => x.id === noteId);
-  const n = old ? {...old, text, upd:old.text === text ? old.upd : now} : {id:uid(), text, created:now, upd:now};
+  const same = old && old.title === title && old.text === text;
+  const n = old ? {...old, title, text, upd:same ? old.upd : now} : {id:uid(), title, text, created:now, upd:now};
   D.notes = D.notes.filter(x => x.id !== n.id).concat(n);
   syncColl('notes', [n]);
   back(); render(); toast(old ? 'Заметка сохранена' : 'Заметка добавлена');
