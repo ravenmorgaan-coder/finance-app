@@ -176,6 +176,8 @@ label textarea{resize:vertical}
 .datefield input{position:absolute!important;inset:0;width:100%!important;height:100%;opacity:0;margin:0!important;padding:0!important;border:0!important;cursor:pointer;-webkit-appearance:none;appearance:none}
 .datebar .mini{padding:10px 12px;background:var(--card)}
 .spark{display:block;width:100%;height:120px}
+.spent{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:14px;color:var(--hint)}
+.spent b{font-size:16px}
 .wbars{display:flex;gap:4px;height:120px;margin:12px 0 6px}
 .wcol{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
 .wbar{flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center}
@@ -1280,6 +1282,15 @@ function usageBlock() {
     <div class="hint" style="margin-top:8px">${NF.format(Math.round(u.bytes / 1024))} КБ данных · ${D.tx.length} ${plural(D.tx.length, 'операция', 'операции', 'операций')}${u.monthsLeft != null ? `. При нынешнем темпе места хватит примерно на ${fmtLeft(u.monthsLeft)}` : ''}.</div></div>`;
 }
 
+/* Потрачено за день: расходы этого дня (переводы между своими счетами не считаются).
+   Без счета — по всем счетам в рублях; со счетом — только с него, в валюте счета. */
+function daySpent(date, accId) {
+  let sum = 0;
+  for (const t of D.tx) if (t.type === 'expense' && t.date === date && (!accId || t.acc === accId)) sum += accId ? accAmtOf(t) : rubOf(t);
+  return r2(sum);
+}
+const spentLine = (v, cur, label) => `<div class="spent"><span>${label}</span><b style="color:${v > 0 ? 'var(--red)' : 'var(--hint)'}">${v > 0 ? money(v, '−', cur) : '0 ' + CURS[cur || 'RUB'].s}</b></div>`;
+
 function viewAcc() {
   // Защита: нет кода — предлагаем придумать (можно «Позже»); код есть и не введен — просим ввести
   if (ui.pinSetup || (!pinOn() && !ui.pinLater)) { if (pin.mode === 'unlock') pin.mode = 'set1'; return viewPin(); }
@@ -1302,7 +1313,8 @@ function viewAcc() {
   };
   let h = `<div class="datebar"><span class="hint">Остатки на</span>${dateField(date, 'App.accDate(this.value)')}${!isToday ? `<button class="mini" onclick="App.accDate('')">Сегодня</button>` : ''}
     <button class="mv tall ${ro ? 'on' : ''}" onclick="App.toggleAccReorder()" aria-label="Изменить порядок">${icon('sort', 20)}</button></div>
-    <div class="card big"><span class="hint">${isToday ? 'Всего денег сейчас' : 'Всего денег на конец дня ' + dayLabel(date)}</span><b>${missing ? '…' : signed(total)}</b>${hasFx ? `<div class="hint">Валюта пересчитана в рубли по курсу ЦБ${isToday ? '' : ' на эту дату'}</div>` : ''}</div>`;
+    <div class="card big"><span class="hint">${isToday ? 'Всего денег сейчас' : 'Всего денег на конец дня ' + dayLabel(date)}</span><b>${missing ? '…' : signed(total)}</b>${hasFx ? `<div class="hint">Валюта пересчитана в рубли по курсу ЦБ${isToday ? '' : ' на эту дату'}</div>` : ''}
+      ${spentLine(daySpent(date), 'RUB', isToday ? 'Потрачено сегодня' : 'Потрачено ' + dayMonth(date))}</div>`;
   if (!missing) {
     // Все карты, счета, вклады и наличные (кроме скрытых)
     const segs = act.map(a => ({name:a.name, value:b[a.id] * (Rates.get(date, a.cur || 'RUB') || 0), amt:signed(b[a.id], a.cur || 'RUB'), color:accColor(a), onclick:`App.accView('${a.id}')`}));
@@ -1445,7 +1457,8 @@ function accView(id) {
     const r = Rates.get(date, c);
     let h = sheetHead(esc(a.name)) +
       `<div class="datebar"><span class="hint">Остаток на</span>${dateField(date, 'App.histDate(this.value)')}${date < todayStr() ? `<button class="mini" onclick="App.histDate('')">Сегодня</button>` : ''}</div>
-      <div class="card big"><span class="hint">На конец дня ${dayLabel(date)}</span><b>${signed(bal, c)}</b>${c !== 'RUB' && r ? `<div class="hint">≈ ${signed(bal * r)} по курсу ЦБ</div>` : ''}</div>
+      <div class="card big"><span class="hint">На конец дня ${dayLabel(date)}</span><b>${signed(bal, c)}</b>${c !== 'RUB' && r ? `<div class="hint">≈ ${signed(bal * r)} по курсу ЦБ</div>` : ''}
+      ${spentLine(daySpent(date, id), c, date >= todayStr() ? 'Потрачено сегодня' : 'Потрачено ' + dayMonth(date))}</div>
       ${(() => { const n = nextInterest(a); return n ? `<div class="card pad intcard"><div class="ic" style="color:var(--green);background:#4fd18b22">${icon('percent', 20)}</div><div><b style="color:${bigInterest(n, c) ? 'var(--green)' : 'var(--text)'}">${dayMonth(n.date)} будет зачислено ≈ ${money(n.amount, '+', c)}</b><div class="hint">Ставка ${NF.format(a.int.rate)}% годовых</div></div></div>` : ''; })()}
       <div class="card pad"><div class="hint">Остаток за 60 дней</div>${spark(vals, days)}</div>
       <button class="btn sec" onclick="App.editAcc('${id}')">Изменить счет</button>`;
@@ -1453,7 +1466,8 @@ function accView(id) {
     if (!shown.length) h += `<div class="empty">До этой даты операций по счету нет</div>`;
     for (const day of shown) {
       const list = D.tx.filter(t => t.date === day.date && (t.acc === id || t.to === id)).sort(sortTx);
-      h += `<div class="day">${dayLabel(day.date)} · остаток <b style="color:var(--text)">${signed(day.end, c)}</b></div><div class="card">${list.map(t => txRow(t)).join('')}</div>`;
+      const sp = daySpent(day.date, id);
+      h += `<div class="day">${dayLabel(day.date)} · остаток <b style="color:var(--text)">${signed(day.end, c)}</b>${sp > 0 ? ` · потрачено <b style="color:var(--red)">${money(sp, '', c)}</b>` : ''}</div><div class="card">${list.map(t => txRow(t)).join('')}</div>`;
     }
     h += `<div class="hint pad">Начальный остаток: ${signed(+a.initial || 0, c)}</div>`;
     return h;
