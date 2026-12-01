@@ -1057,7 +1057,7 @@ function editNote(id) {
   const n = id && D.notes.find(x => x.id === id), np = n ? noteParts(n) : {title:'', body:''};
   openSheet(() => sheetHead(n ? 'Заметка' : 'Новая заметка') +
     `<input id="noteTitle" class="notetitle" value="${esc(np.title)}" onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('noteArea').focus()}">
-    <textarea id="noteArea" class="notearea" placeholder="Например: к марту отложить 100 000 ₽ на отпуск">${esc(np.body)}</textarea>
+    <textarea id="noteArea" class="notearea">${esc(np.body)}</textarea>
     ${n ? `<div class="hint" style="margin:6px 4px 0">Создана ${noteDate(n.created)}${n.upd && n.upd !== n.created ? ` · изменена ${noteDate(n.upd)}` : ''}</div>` : ''}
     <button class="btn" onclick="App.saveNote()">Сохранить</button>
     ${n ? `<button class="btn danger" onclick="App.delNote()">Удалить заметку</button>` : ''}`);
