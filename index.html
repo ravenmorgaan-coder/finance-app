@@ -823,6 +823,16 @@ function balTx() {
   if (!ids.size) return D.tx;
   return D.tx.concat(spaceOf(isShared() ? 'me' : 'sh').tx.filter(t => ids.has(t.acc) || ids.has(t.to)));
 }
+/* Сквозные операции: траты и поступления по вашим валютным картам из второго бюджета.
+   Показываются в списке операций и в истории карты в обоих бюджетах (с пометкой), но в аналитику этого бюджета не входят.
+   Связанные переводы «в общий бюджет» не берем: у них и так есть пара в каждом бюджете. */
+function crossTx() {
+  const ids = new Set(thruAccs().map(a => a.id));
+  if (!ids.size) return [];
+  const sp = isShared() ? 'me' : 'sh';
+  return spaceOf(sp).tx.filter(t => !t.link && (ids.has(t.acc) || ids.has(t.to))).map(t => ({...t, _sp:sp}));
+}
+function openOther(id, sp) { switchSpace(sp); editTx(id); }
 // Запись в бюджет, который сейчас не на экране (для связанных переводов)
 function syncTxTo(sp, puts = [], dels = []) {
   if (sp === ui.space) return syncTx(puts, dels);
@@ -1090,7 +1100,9 @@ function txRow(t, mv) {
   } else {
     ico = t.type === 'refund' ? `<div class="ic" style="color:var(--orange)">${icon('refund', 20)}</div>` : catBadge(c);
     title = t.title || (c ? c.name : TYPES[t.type]);
-    const whoTag = isShared() && (t.type === 'expense' || t.type === 'refund') ? `<span style="color:${!t.who || t.who === 'both' ? '#f08aa8' : 'var(--accent)'};font-weight:600">${esc(whoName(t.who))}</span> · `
+    const whoTag = t._sp === 'sh' ? `<span style="color:#e9829f;font-weight:600">♥ Общий${t.type === 'expense' || t.type === 'refund' ? ' · ' + esc(whoName(t.who)) : ''}</span> · `
+      : t._sp === 'me' ? `<span style="color:var(--accent);font-weight:600">Из моих</span> · `
+      : isShared() && (t.type === 'expense' || t.type === 'refund') ? `<span style="color:${!t.who || t.who === 'both' ? '#f08aa8' : 'var(--accent)'};font-weight:600">${esc(whoName(t.who))}</span> · `
       : isShared() && t.type === 'income' && t.who ? `<span style="color:var(--accent);font-weight:600">Взнос: ${t.who === 'me' ? 'я' : esc(whoName(t.who))}</span> · `
       : !isShared() && t.type === 'expense' && t.who && t.who !== 'me' ? `<span style="color:#f08aa8;font-weight:600">Трата: ${esc(whoName(t.who))}</span> · `
       : t.link && !isShared() ? `<span style="color:#f08aa8;font-weight:600">♥ в общий</span> · ` : '';
@@ -1107,7 +1119,8 @@ function txRow(t, mv) {
   if (t.type === 'refund') { const o = t.ref && txById(t.ref); extra = `<div class="tag">${isIncRefund(t) ? 'возврат дохода' : 'возврат'}${o ? ` за «${esc(o.title || catPath(o.cat) || 'операцию')}» от ${shortDate(o.date)} (${money(o.amount, '', curOf(o))})` : ''}</div>`; }
   if (t.auto === 'int') extra += `<div class="tag" style="color:var(--hint)">начислено автоматически</div>`;
   // Заметки в общем списке не показываем — они видны, когда открываешь операцию
-  return `<div class="row" ${mv ? '' : `onclick="App.editTx('${t.id}')"`}>${ico}<div class="mid"><div class="tt">${esc(title)}</div><div class="sub">${sub}</div>${extra}</div><div class="amt ${cls}">${amt}${small ? `<div class="rub">${small}</div>` : ''}</div>${mv || ''}</div>`;
+  const click = t._sp ? `App.openOther('${t.id}','${t._sp}')` : `App.editTx('${t.id}')`;
+  return `<div class="row" ${mv ? '' : `onclick="${click}"`}>${ico}<div class="mid"><div class="tt">${esc(title)}</div><div class="sub">${sub}</div>${extra}</div><div class="amt ${cls}">${amt}${small ? `<div class="rub">${small}</div>` : ''}</div>${mv || ''}</div>`;
 }
 function groupByDay(list, reorder) {
   let html = '', cur = null;
@@ -1166,10 +1179,10 @@ function txMatcher(query) {
 function renderOpsList() {
   const q = ui.search.trim().toLowerCase();
   const match = txMatcher(q);
-  const list = D.tx.filter(t =>
+  const reorder = ui.reorder && !q;
+  const list = D.tx.concat(reorder ? [] : crossTx()).filter(t =>
     (match ? match(t) : t.date.slice(0,7) === ui.month) &&
     (ui.filter === 'all' || t.type === ui.filter)).sort(sortTx);
-  const reorder = ui.reorder && !q;
   $('#opsList').innerHTML = (q ? `<div class="hint pad">Поиск по всем месяцам: ${list.length}</div>` : '') +
     (reorder ? `<div class="hint pad" style="padding-top:4px">Стрелки меняют порядок операций внутри дня. Нажмите ${icon('sort', 14).replace('class="i"', 'class="i" style="display:inline;vertical-align:-2px"')} еще раз, чтобы закончить.</div>` : '') +
     (list.length ? groupByDay(list, reorder) : `<div class="empty">${q ? 'Ничего не найдено' : 'В этом месяце операций нет.<br>Нажмите «+», чтобы добавить.'}</div>`);
@@ -1832,7 +1845,7 @@ function accView(id) {
     const shown = hist.filter(x => x.date <= date).reverse().slice(0, 120);
     if (!shown.length) h += `<div class="empty">До этой даты операций по счету нет</div>`;
     for (const day of shown) {
-      const list = D.tx.filter(t => t.date === day.date && (t.acc === id || t.to === id)).sort(sortTx);
+      const list = D.tx.concat(crossTx()).filter(t => t.date === day.date && (t.acc === id || t.to === id)).sort(sortTx);
       const sp = daySpent(day.date, id);
       h += `<div class="day">${dayLabel(day.date)} · остаток <b style="color:var(--text)">${signed(day.end, c)}</b>${sp > 0 ? ` · потрачено <b style="color:var(--red)">${money(sp, '', c)}</b>` : ''}</div><div class="card">${list.map(t => txRow(t)).join('')}</div>`;
     }
@@ -2469,7 +2482,7 @@ async function doRestore() {
 window.App = {
   fab() { if (ui.tab === 'notes') editNote(null); else newTx(); },
   editNote, saveNote, delNote, noteSearch,
-  newTx, editTx, saveTx, delTx, dtype, pickRef, df, accView,
+  newTx, editTx, openOther, saveTx, delTx, dtype, pickRef, df, accView,
   moveCat, moveTx, moveAcc, pick,
   toggleHidden(type) { if (typeof ui.showHidden !== 'object' || !ui.showHidden) ui.showHidden = {}; ui.showHidden[type] = !ui.showHidden[type]; render(); },
   toggleAccReorder() { ui.accReorder = !ui.accReorder; render(); }, pickAcc, pickCur,
