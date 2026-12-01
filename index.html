@@ -169,6 +169,10 @@ label textarea{resize:vertical}
 .whorow:last-of-type{border-bottom:0}
 .whoname{display:flex;flex-direction:column;gap:2px;min-width:0}
 .whosum{text-align:right;font-weight:600}
+.sbreak{grid-column:1/-1;background:var(--soft);border-radius:10px;padding:8px 10px;margin-top:4px}
+.sbl{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--hint);padding:2px 0 2px 10px}
+.sbl.st{color:var(--text);font-weight:600;padding-left:0;margin-top:4px}
+.sbl.st:first-child{margin-top:0}
 .heartbtn{color:#f08aa8!important}
 .heartbtn.on{background:#f08aa8!important;color:#fff!important;border-color:transparent!important}
 .spacebar{display:flex;align-items:center;gap:8px;margin:-2px 0 12px;padding:9px 12px;border-radius:12px;background:#f08aa826;border:1px solid #f08aa866;color:var(--text);font-size:14px;cursor:pointer}
@@ -409,6 +413,7 @@ const NF = new Intl.NumberFormat('ru-RU', {minimumFractionDigits:0, maximumFract
 const CURS = {
   RUB:{s:'₽', n:'Рубль'}, USD:{s:'$', n:'Доллар США'}, EUR:{s:'€', n:'Евро'}, JPY:{s:'¥', n:'Японская иена'},
   CNY:{s:'元', n:'Китайский юань'}, THB:{s:'฿', n:'Тайский бат'}, BYN:{s:'Br', n:'Белорусский рубль'},
+  USDT:{s:'₮', n:'Tether — криптовалюта, считается по курсу доллара'},
 };
 const money = (n, sign = '', cur = 'RUB') => sign + NF.format(Math.abs(r2(n))) + ' ' + (CURS[cur] || {s:cur}).s;
 const signed = (n, cur) => money(n, n < 0 ? '−' : '', cur);
@@ -647,6 +652,7 @@ const Rates = (() => {
   // Курс: сколько рублей за 1 единицу валюты. null — курс еще не загружен.
   const get = (date, cur) => {
     if (cur === 'RUB' || !cur) return 1;
+    if (cur === 'USDT') cur = 'USD';   // у ЦБ нет курса USDT: стейблкоин привязан к доллару 1:1
     const key = keyOf(date);
     if (stale(key)) refreshLatest();   // пока грузится свежий — показываем последний известный
     return (cache[key] || {})[cur] || null;
@@ -1276,20 +1282,21 @@ function whoBlock() {
    Остаток общих денег делится поровну и долгом не считается. */
 function settleBlock() {
   const people = [{id:'me', name:'Я'}].concat(partners()); if (people.length < 2) return '';
-  const known = new Set(people.map(p => p.id)), n = people.length, paid = {}, cons = {};
-  people.forEach(p => { paid[p.id] = 0; cons[p.id] = 0; });
-  const P = (w, v) => { if (known.has(w)) paid[w] += v; };
-  const C = (w, v) => { if (!w || w === 'both' || !known.has(w)) people.forEach(p => cons[p.id] += v / n); else cons[w] += v; };
+  const known = new Set(people.map(p => p.id)), n = people.length, paid = {}, cons = {}, br = {};
+  // br — разбивка для подробностей: вложено = взносы + оплачено своими + оплачено за другого; доля трат = траты на себя + доля общих
+  people.forEach(p => { paid[p.id] = 0; cons[p.id] = 0; br[p.id] = {contrib:0, card:0, forOther:0, ownExp:0, share:0}; });
+  const P = (w, v, k = 'card') => { if (known.has(w)) { paid[w] += v; br[w][k] += v; } };
+  const C = (w, v) => { if (!w || w === 'both' || !known.has(w)) people.forEach(p => { cons[p.id] += v / n; br[p.id].share += v / n; }); else { cons[w] += v; br[w].ownExp += v; } };
   const own = id => ownerOf(accById(id));
   const trub = t => { const c = t.cur || 'RUB'; return c === 'RUB' ? t.amount : t.amount * (Rates.get(t.date, c) || Rates.get(todayStr(), c) || 0); };
   const shTx = spaceOf('sh').tx, byId = new Map(shTx.map(t => [t.id, t]));
   for (const t of shTx) {
     if (t.type === 'expense') { const v = rubOf(t); C(t.who, v); const o = own(t.acc); if (o !== 'pool') P(o, v); }
     else if (t.type === 'refund' && !isIncRefund(t)) { const v = rubOf(t), o0 = t.ref && byId.get(t.ref); C(t.who || (o0 && o0.who), -v); const o = own(t.acc); if (o !== 'pool') P(o, -v); }
-    else if (t.type === 'income') { if (own(t.acc) === 'pool') P(t.who || 'me', rubOf(t)); }
-    else if (t.type === 'transfer') { const f = own(t.acc), to = own(t.to), v = trub(t); if (f !== to) { if (f !== 'pool') P(f, v); if (to !== 'pool') P(to, -v); } }
+    else if (t.type === 'income') { if (own(t.acc) === 'pool') P(t.who || 'me', rubOf(t), 'contrib'); }
+    else if (t.type === 'transfer') { const f = own(t.acc), to = own(t.to), v = trub(t); if (f !== to) { if (f !== 'pool') P(f, v, 'contrib'); if (to !== 'pool') P(to, -v, 'contrib'); } }
   }
-  for (const t of spaceOf('me').tx) if (t.type === 'expense' && t.who && t.who !== 'me' && known.has(t.who)) { const v = rubOf(t); P('me', v); C(t.who, v); }
+  for (const t of spaceOf('me').tx) if (t.type === 'expense' && t.who && t.who !== 'me' && known.has(t.who)) { const v = rubOf(t); P('me', v, 'forOther'); C(t.who, v); }
   if (!Object.values(paid).some(Boolean) && !Object.values(cons).some(Boolean)) return '';
   const net = {}; people.forEach(p => net[p.id] = paid[p.id] - cons[p.id]);
   const left = Object.values(net).reduce((a, b) => a + b, 0), adj = {};
@@ -1300,11 +1307,25 @@ function settleBlock() {
     head = Math.abs(x) < 1 ? `<b>Все поровну</b>` : x > 0 ? `<b style="color:var(--green)">${other} должен вам ${money(x)}</b>` : `<b style="color:var(--red)">Вы должны ${other} ${money(-x)}</b>`;
   } else head = `<b>Итог по каждому</b>`;
   let h = `<h3>Взаиморасчеты</h3><div class="card pad"><div class="whohead"><span style="color:#f08aa8">${icon('coins', 18)}</span><div>${head}<div class="hint">за все время</div></div></div>`;
+  const line = (label, v, strong) => `<div class="sbl${strong ? ' st' : ''}"><span>${label}</span><span>${v < -0.005 ? '−' : ''}${money(v)}</span></div>`;
   people.forEach(p => {
-    h += `<div class="whorow"><div class="whoname"><b>${esc(p.name)}</b><span class="hint">внесено и оплачено ${money(paid[p.id])} · потрачено ${money(cons[p.id])}</span></div>
-      <div class="whosum" style="color:${adj[p.id] > 0.5 ? 'var(--green)' : adj[p.id] < -0.5 ? 'var(--red)' : 'var(--text)'}">${adj[p.id] > 0.5 ? '+' : adj[p.id] < -0.5 ? '−' : ''}${money(Math.abs(adj[p.id]))}</div></div>`;
+    const b = br[p.id], open = ui.settleOpen === p.id;
+    h += `<div class="whorow" style="cursor:pointer" onclick="App.settleToggle('${p.id}')"><div class="whoname"><b>${esc(p.name)} <span class="hint" style="font-weight:400">${open ? '▾' : '▸'}</span></b><span class="hint">из своих денег ${money(paid[p.id])} · часть расходов ${money(cons[p.id])}</span></div>
+      <div class="whosum" style="color:${adj[p.id] > 0.5 ? 'var(--green)' : adj[p.id] < -0.5 ? 'var(--red)' : 'var(--text)'}">${adj[p.id] > 0.5 ? '+' : adj[p.id] < -0.5 ? '−' : ''}${money(Math.abs(adj[p.id]))}</div>`;
+    if (open) h += `<div class="sbreak">
+        ${line('Из своих денег', paid[p.id], true)}
+        ${b.contrib ? line('положено в общие деньги', b.contrib) : ''}
+        ${b.card ? line('оплачено своей картой за общее', b.card) : ''}
+        ${b.forOther ? line('оплачено за другого', b.forOther) : ''}
+        ${line('Часть расходов', cons[p.id], true)}
+        ${b.ownExp ? line('личные траты', b.ownExp) : ''}
+        ${b.share ? line(n === 2 ? 'половина общих трат' : 'доля общих трат', b.share) : ''}
+        ${Math.abs(left) > 1 ? line(n === 2 ? 'Половина того, что осталось в общих' : 'Доля того, что осталось в общих', left / n, true) : ''}
+        ${line('Итог', adj[p.id], true)}
+      </div>`;
+    h += `</div>`;
   });
-  return h + `<div class="hint" style="margin-top:8px">«Потрачено» — траты на себя и доля общих. ${left > 1 ? `В общих деньгах еще есть ≈ ${money(left)}, они делятся поровну и в долг не входят.` : ''}</div></div>`;
+  return h + `<div class="hint" style="margin-top:8px"><b>Из своих денег</b> — сколько человек положил в общие деньги и заплатил своей картой. <b>Часть расходов</b> — сколько из всех трат приходится на него: личные траты плюс ${n === 2 ? 'половина' : 'доля'} общих. Разница и есть долг. Нажмите на имя, чтобы увидеть подробности. ${left > 1 ? `В общих деньгах еще есть ≈ ${money(left)}, они делятся поровну и в долг не входят.` : ''}</div></div>`;
 }
 
 /* ===== 1. Сравнение с прошлым периодом =====
@@ -2161,7 +2182,7 @@ function prepRates() {
 }
 function rateHint() {
   const d = draft, info = Rates.info(d.date), when = info ? ` на ${shortDate(info._date)}` : '';
-  const line = c => { const r = Rates.get(d.date, c); return r ? `1 ${c} = ${NF.format(r2(r * 10000) / 10000)} ₽` : null; };
+  const line = c => { const r = Rates.get(d.date, c); return r ? `1 ${c} = ${NF.format(r2(r * 10000) / 10000)} ₽${c === 'USDT' ? ' (как доллар)' : ''}` : null; };
   const curs = formCurs();
   if (!curs.length) return '';
   const parts = curs.map(line);
@@ -2541,7 +2562,8 @@ async function doRestore() {
 window.App = {
   fab() { if (ui.tab === 'notes') editNote(null); else newTx(); },
   editNote, saveNote, delNote, noteSearch,
-  newTx, editTx, openOther, dlgAns, openCal, calPick,
+  newTx, editTx, openOther,
+  settleToggle(id) { ui.settleOpen = ui.settleOpen === id ? null : id; render(); }, dlgAns, openCal, calPick,
   calMove(k) { cal.view = shiftMonth(cal.view, k); showSheet(); }, saveTx, delTx, dtype, pickRef, df, accView,
   moveCat, moveTx, moveAcc, pick,
   toggleHidden(type) { if (typeof ui.showHidden !== 'object' || !ui.showHidden) ui.showHidden = {}; ui.showHidden[type] = !ui.showHidden[type]; render(); },
