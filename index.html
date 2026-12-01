@@ -190,6 +190,13 @@ html[data-space="sh"] #fab{background:#f08aa8;color:#fff;box-shadow:0 6px 24px r
 .hidrow .tt{color:var(--hint)}
 .sbar{display:flex;gap:8px;align-items:stretch;margin-bottom:10px}
 .sbar .searchbox{flex:1;margin-bottom:0}
+.aibar{display:flex;gap:8px;margin-bottom:10px}
+.aibar .searchbox{flex:1;margin-bottom:0}
+.aibar .searchbox svg{color:var(--accent)}
+.aibar .mv.tall{background:var(--accent);color:var(--accent-text);border:0}
+.aibar.busy .mv.tall{opacity:.6}
+@keyframes aispin{to{transform:rotate(360deg)}}
+.aibar.busy .mv.tall svg{animation:aispin 1s linear infinite}
 .mv.tall{width:46px;height:auto;min-height:44px;background:var(--card);border:1px solid var(--line);color:var(--hint)}
 .mv.tall.on{background:var(--accent);color:var(--accent-text);border-color:transparent}
 .subic{width:26px!important;height:26px!important;border-radius:8px!important}
@@ -834,12 +841,23 @@ const spaceOf = sp => sp === ui.space ? {accounts:D.accounts, tx:D.tx} : (SP[sp]
 /* Сквозные: ваши карты и счета не в рублях видны и в общем бюджете. Это те же самые счета —
    траты с них в общем бюджете уменьшают баланс, но не попадают в вашу личную аналитику. */
 const thruAccs = () => spaceOf('me').accounts.filter(a => (a.cur || 'RUB') !== 'RUB');
-const isThru = a => !!a && (a.cur || 'RUB') !== 'RUB' && spaceOf('me').accounts.includes(a);
+// По id, а не по ссылке на объект: после синхронизации объекты счетов заменяются свежими копиями
+const isThru = a => !!a && (a.cur || 'RUB') !== 'RUB' && spaceOf('me').accounts.some(x => x.id === a.id);
+/* Раньше сквозные карты могли случайно записаться в счета общего бюджета (например, при смене порядка счетов там).
+   Такие копии считались «общими деньгами» и путали взаиморасчеты. Убираем их из списка и из облака. */
+function dropThruCopies(list) {
+  const mine = new Set(spaceOf('me').accounts.map(a => a.id));
+  const dup = (list || []).filter(a => mine.has(a.id));
+  if (!dup.length) return list || [];
+  const ids = dup.map(a => a.id);
+  Store.update(storeKey('accounts', 'sh'), remote => mergeRecs(remote, [], ids), () => (list || []).filter(a => !mine.has(a.id))).catch(() => {});
+  return list.filter(a => !mine.has(a.id));
+}
 const isSharedAcc = id => spaceOf('sh').accounts.some(a => a.id === id && !isThru(a));
 function injectThru() {
   if (!isShared()) return;
-  const ids = new Set(D.accounts.map(a => a.id));
-  thruAccs().forEach(a => { if (!ids.has(a.id)) D.accounts.push(a); });
+  const thru = thruAccs(), tids = new Set(thru.map(a => a.id));
+  D.accounts = D.accounts.filter(a => !tids.has(a.id)).concat(thru);   // всегда свежие объекты из «Моих»
 }
 // Чьи деньги на счете общего бюджета: общие (pool), мои (me) или партнера. Сквозные — всегда мои.
 const ownerOf = a => !a ? 'pool' : isThru(a) ? 'me' : (a.owner || 'pool');
@@ -916,7 +934,15 @@ function applyMonth(m, list) {
   refreshView();
 }
 function syncColl(key, puts = [], dels = []) {
-  const sp = ui.space;   // если пользователь переключится, пока идет запись, — не смешиваем пространства
+  const sp = ui.space;
+  if (key === 'accounts' && sp === 'sh') {   // сквозная карта — это счет из «Моих»: сохраняем ее туда, а не в общий бюджет
+    const mine = puts.filter(a => isThru(a));
+    if (mine.length) {
+      Store.update(storeKey('accounts', 'me'), remote => mergeRecs(remote, mine, []), () => spaceOf('me').accounts).catch(() => {});
+      puts = puts.filter(a => !isThru(a));
+      if (!puts.length && !dels.length) return Promise.resolve();
+    }
+  }   // если пользователь переключится, пока идет запись, — не смешиваем пространства
   puts.forEach(x => inc(pend.put, key + '|' + x.id)); dels.forEach(id => inc(pend.del, key + '|' + id));
   const done = () => { puts.forEach(x => dec(pend.put, key + '|' + x.id)); dels.forEach(id => dec(pend.del, key + '|' + id)); };
   return Store.update(storeKey(key, sp), remote => mergeRecs(remote, puts, dels), () => key === 'accounts' && sp === 'sh' ? D.accounts.filter(a => !isThru(a)) : D[key])
@@ -950,6 +976,7 @@ async function reloadAll() {
     // второе (невидимое сейчас) пространство просто обновляем из облака
     const otx = []; for (const [k, v] of Object.entries(res)) if (k.startsWith(opre + 'tx_') && (other === 'sh' || !k.startsWith('sh_')) && Array.isArray(v)) otx.push(...v);
     SP[other] = {accounts:res[opre + 'accounts'] || (SP[other] || {}).accounts || [], tx:otx};
+    if (other === 'sh') SP.sh.accounts = dropThruCopies(SP.sh.accounts);
     if (isShared()) {   // сквозные карты — свежие объекты из «Моих»
       const shIds = new Set((res.sh_accounts || []).map(a => a.id));
       D.accounts = D.accounts.filter(a => shIds.has(a.id) || pend.put.has('accounts|' + a.id)); injectThru();
@@ -1184,6 +1211,7 @@ function viewOps() {
     ${summary(a)}
     <div class="sbar"><button class="mv tall heartbtn ${isShared() ? 'on' : ''}" onclick="App.space('${isShared() ? 'me' : 'sh'}')" aria-label="Общий бюджет">${icon('heart', 20)}</button><div class="searchbox">${icon('search', 18)}<input class="search" type="search" placeholder="Название, заметка или сумма" value="${esc(ui.search)}" oninput="App.search(this.value)"></div>
       <button class="mv tall ${ui.reorder ? 'on' : ''}" onclick="App.toggleReorder()" aria-label="Изменить порядок">${icon('sort', 20)}</button></div>
+    ${aiUrl() ? `<div class="aibar" id="aiBar"><div class="searchbox">${icon('sparkle', 18)}<input id="aiIn" class="search" type="text" enterkeyhint="send" placeholder="Скажите или напишите трату" onkeydown="if(event.key==='Enter'){event.preventDefault();App.aiGo()}"></div><button class="mv tall" onclick="App.aiGo()" aria-label="Разобрать фразу">${icon('right', 20)}</button></div>` : ''}
     <div class="chips">${[['all','Все'],['expense','Расходы'],['income','Доходы'],['transfer','Переводы'],['refund','Возвраты']].map(([k, l]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" onclick="App.set('filter','${k}')">${l}</button>`).join('')}</div>
     <div id="opsList"></div>`;
 }
@@ -1320,12 +1348,13 @@ function settleBlock() {
         ${line('Часть расходов', cons[p.id], true)}
         ${b.ownExp ? line('личные траты', b.ownExp) : ''}
         ${b.share ? line(n === 2 ? 'половина общих трат' : 'доля общих трат', b.share) : ''}
-        ${Math.abs(left) > 1 ? line(n === 2 ? 'Половина того, что осталось в общих' : 'Доля того, что осталось в общих', left / n, true) : ''}
+        ${left > 1 ? line(n === 2 ? 'Еще лежит в общих — ваша половина' : 'Еще лежит в общих — ваша доля', -left / n, true) + `<div class="sbl" style="padding-top:0">не потрачено, эти деньги и так ваши</div>` : ''}
+        ${left < -1 ? line(n === 2 ? 'Перерасход общих денег — ваша половина' : 'Перерасход общих денег — ваша доля', -left / n, true) : ''}
         ${line('Итог', adj[p.id], true)}
       </div>`;
     h += `</div>`;
   });
-  return h + `<div class="hint" style="margin-top:8px"><b>Из своих денег</b> — сколько человек положил в общие деньги и заплатил своей картой. <b>Часть расходов</b> — сколько из всех трат приходится на него: личные траты плюс ${n === 2 ? 'половина' : 'доля'} общих. Разница и есть долг. Нажмите на имя, чтобы увидеть подробности. ${left > 1 ? `В общих деньгах еще есть ≈ ${money(left)}, они делятся поровну и в долг не входят.` : ''}</div></div>`;
+  return h + `<div class="hint" style="margin-top:8px"><b>Из своих денег</b> — сколько человек положил в общие деньги и заплатил своей картой. <b>Часть расходов</b> — сколько из всех трат приходится на него: личные траты плюс ${n === 2 ? 'половина' : 'доля'} общих. Разница и есть долг. Нажмите на имя, чтобы увидеть подробности. ${left > 1 ? `В общих деньгах еще лежит ≈ ${money(left)}: их делят поровну, в долг они не входят.` : ''}${left < -1 ? `<br><b style="color:var(--red)">Из общих денег потрачено на ${money(-left)} больше, чем туда положили.</b> Скорее всего, записаны не все взносы или у общего счета не указан начальный остаток.` : ''}</div></div>`;
 }
 
 /* ===== 1. Сравнение с прошлым периодом =====
@@ -1770,6 +1799,11 @@ function viewAcc() {
     <button class="btn sec" onclick="App.backup()">Резервная копия</button>
     <button class="btn sec" onclick="App.restore()">Восстановить из копии</button>
   </div>
+  <div class="day">ИИ-ввод</div><div class="card pad">
+    <div class="hint">Адрес вашего сервера (Cloudflare Worker). Когда он указан, на вкладке «Операции» появляется строка: продиктуйте трату с микрофона клавиатуры, и ИИ заполнит операцию сам.</div>
+    <input id="aiUrl" class="search" style="padding-left:12px!important;margin-top:8px" type="url" inputmode="url" value="${esc(aiUrl())}" placeholder="https://….workers.dev">
+    <button class="btn sec" onclick="App.saveAiUrl()">Сохранить адрес</button>
+  </div>
   <div class="day">Пин-код</div><div class="card pad">
     <div class="hint">${pinOn() ? 'Страница «Счета» открывается по пин-коду. Если свернуть приложение — код не спросит, если закрыть — спросит снова.' : 'Пин-код не установлен: «Счета» открываются без него.'}</div>
     ${pinOn() ? `<button class="btn sec" onclick="App.pinChange()">Сменить пин-код</button><button class="btn danger" onclick="App.pinOff()">Отключить пин-код</button>`
@@ -2138,6 +2172,59 @@ function pickCat() {
 function setCat(id) { draft.cat = id; back(); }
 
 /* ================= Операция ================= */
+/* ===== ИИ-ввод: фраза → операция =====
+   Фразу (можно надиктовать микрофоном клавиатуры) отправляем на свой сервер (Cloudflare Worker). Сервер проверяет подпись Telegram,
+   спрашивает Claude и возвращает поля операции. Ключ ИИ хранится только на сервере, в коде приложения его нет. */
+const aiUrl = () => ((D.settings || []).find(x => x.id === 'ai') || {}).url || '';
+function saveAiUrl() {
+  const url = ($('#aiUrl').value || '').trim().replace(/\/+$/, '');
+  if (url && !/^https:\/\//.test(url)) return toast('Адрес должен начинаться с https://');
+  const rec = {id:'ai', url};
+  D.settings = (D.settings || []).filter(x => x.id !== 'ai').concat(rec);
+  syncColl('settings', [rec]);
+  toast(url ? 'Адрес сохранен — строка ИИ-ввода появилась на «Операциях»' : 'ИИ-ввод выключен');
+}
+function aiPayload(text) {
+  const accs = D.accounts.filter(a => !a.archived);
+  const cats = D.cats.map(c => ({id:c.id, path:catPath(c.id), type:c.type}));
+  // Подсказка ИИ: как вы раньше называли траты (последние разные названия → категория)
+  const seen = new Set(), history = [];
+  for (const t of [...D.tx].sort(sortTx)) {
+    if (!t.title || !t.cat || (t.type !== 'expense' && t.type !== 'income')) continue;
+    const k = noYo(t.title).toLowerCase(); if (seen.has(k)) continue;
+    seen.add(k); history.push({title:t.title, cat:catPath(t.cat)});
+    if (history.length >= 60) break;
+  }
+  return {initData:IN_TG ? TG.initData : '', text, today:todayStr(), space:ui.space, lastAcc:defaultAcc() || '',
+    accounts:accs.map(a => ({id:a.id, name:a.name, type:ACC_TYPE_ONE[a.type] || '', cur:a.cur || 'RUB'})),
+    cats, history, partners:isShared() ? partners().map(p => ({id:p.id, name:p.name})) : []};
+}
+let aiBusy = false;
+async function aiGo() {
+  const inp = $('#aiIn'), text = (inp && inp.value || '').trim();
+  if (!text) return toast('Скажите или напишите трату, например: «кофе 120 бат тайской картой»');
+  if (aiBusy) return;
+  aiBusy = true; const bar = $('#aiBar'); bar && bar.classList.add('busy'); inp && inp.blur();
+  try {
+    const res = await fetch(aiUrl(), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(aiPayload(text))});
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.op) throw new Error(data.error || 'Сервер ответил с ошибкой ' + res.status);
+    const op = data.op, acc = accById(op.acc) && !accById(op.acc).archived ? op.acc : defaultAcc();
+    const type = ['expense', 'income', 'transfer'].includes(op.type) ? op.type : 'expense';
+    const c = catById(op.cat), catOk = c && type !== 'transfer' && c.type === (type === 'income' ? 'income' : 'expense');
+    const to = type === 'transfer' && op.to && op.to !== acc && accById(op.to) ? op.to : '';
+    draft = {type, rk:'expense', who:isShared() ? (op.who || 'both') : 'me', amount:op.amount > 0 ? String(op.amount) : '',
+      cur:type === 'transfer' ? accCur(acc) : (CURS[op.cur] ? op.cur : accCur(acc)), curTouched:true,
+      rub:'', rubManual:false, accAmt:'', accManual:false, amount2:'', a2Manual:false,
+      date:/^\d{4}-\d{2}-\d{2}$/.test(op.date || '') ? op.date : todayStr(), acc, to, cat:catOk ? c.id : '',
+      title:noYo(op.title || '').trim(), note:noYo(op.note || '').trim(), ref:''};
+    if (inp) inp.value = '';
+    openSheet(txForm); prepRates();
+    haptic('success');
+  } catch (e) {
+    toast(String(e.message || e).includes('Failed to fetch') ? 'Нет связи с сервером ИИ — проверьте интернет и адрес' : String(e.message || e));
+  } finally { aiBusy = false; const b = $('#aiBar'); b && b.classList.remove('busy'); }
+}
 function defaultAcc() {
   const last = ui.lastAcc && D.accounts.find(a => a.id === ui.lastAcc);
   if (last && !last.archived) return last.id;
@@ -2562,7 +2649,7 @@ async function doRestore() {
 window.App = {
   fab() { if (ui.tab === 'notes') editNote(null); else newTx(); },
   editNote, saveNote, delNote, noteSearch,
-  newTx, editTx, openOther,
+  newTx, editTx, openOther, aiGo, saveAiUrl,
   settleToggle(id) { ui.settleOpen = ui.settleOpen === id ? null : id; render(); }, dlgAns, openCal, calPick,
   calMove(k) { cal.view = shiftMonth(cal.view, k); showSheet(); }, saveTx, delTx, dtype, pickRef, df, accView,
   moveCat, moveTx, moveAcc, pick,
@@ -2652,6 +2739,7 @@ async function init() {
       const shTx = [];
       for (const [k, v] of Object.entries(res)) if (Array.isArray(v)) { if (k.startsWith('tx_')) D.tx.push(...v); else if (k.startsWith('sh_tx_')) shTx.push(...v); }
       SP.sh = {accounts:res.sh_accounts || [], tx:shTx};
+      SP.sh.accounts = dropThruCopies(SP.sh.accounts);
     }
   } catch (e) {
     $('#view').innerHTML = `<div class="empty">Не удалось загрузить данные: ${esc(e)}<button class="btn" onclick="location.reload()">Повторить</button></div>`;
