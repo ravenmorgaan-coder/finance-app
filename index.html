@@ -233,6 +233,12 @@ html[data-space="sh"] #fab{background:#f08aa8;color:#fff;box-shadow:0 6px 24px r
 .cal-d.on{background:var(--accent);color:var(--accent-text);font-weight:600;box-shadow:none}
 .cal-quick{display:flex;gap:8px;margin-top:14px}
 .cal-quick .btn{margin:0;flex:1}
+#savechip{position:fixed;left:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:12;display:none;align-items:center;gap:5px;padding:6px 11px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--pop);color:var(--hint);border:1px solid var(--line);box-shadow:0 3px 12px rgba(0,0,0,.12);cursor:pointer}
+#savechip .i{width:14px;height:14px}
+#savechip.busy,#savechip.ok,#savechip.err{display:flex}
+#savechip.ok{color:var(--green)}
+#savechip.err{color:#fff;background:var(--red);border-color:transparent}
+#savechip.busy .i{animation:aispin 1.2s linear infinite}
 #dlg{position:fixed;inset:0;z-index:40;display:none;align-items:center;justify-content:center;padding:24px;background:var(--dim)}
 #dlg.open{display:flex}
 #dlg .box{width:100%;max-width:340px;background:var(--sheet);border-radius:18px;padding:20px 18px 16px;box-shadow:0 12px 40px rgba(0,0,0,.25);animation:up .18s ease}
@@ -381,6 +387,7 @@ label>input,label>select,label>textarea{margin-top:4px}
 </nav>
 <div id="sheet" class="hidden"><div class="backdrop" onclick="App.back()"></div><div class="panel" id="panel"></div></div>
 <div id="toast"></div>
+<div id="savechip" onclick="App.saveNow()"></div>
 <div id="dlg" onclick="if(event.target===this)App.dlgAns(false)"><div class="box"><div class="msg" id="dlgMsg"></div><div class="btns"><button class="btn sec" onclick="App.dlgAns(false)">Отмена</button><button class="btn" id="dlgOk" onclick="App.dlgAns(true)">Да</button></div></div></div>
 
 <script>
@@ -538,7 +545,11 @@ const Store = (() => {
      Режем данные на куски не длиннее MAXB байт, не разрывая символы. */
   const MAXB = 3800;
   const cloud = !!(IN_TG && TG.CloudStorage && TG.isVersionAtLeast && TG.isVersionAtLeast('6.9'));
-  const call = (method, ...args) => new Promise((res, rej) => TG.CloudStorage[method](...args, (err, v) => err ? rej(err) : res(v)));
+  // Если Telegram не ответил за 15 секунд — считаем вызов неудачным. Раньше зависший вызов навсегда блокировал очередь записи.
+  const call = (method, ...args) => new Promise((res, rej) => {
+    const t = setTimeout(() => rej(new Error('облако Telegram не ответило')), 15000);
+    try { TG.CloudStorage[method](...args, (err, v) => { clearTimeout(t); err ? rej(err) : res(v); }); } catch (e) { clearTimeout(t); rej(e); }
+  });
   async function getMany(keys) {
     const out = {};
     if (!cloud) { keys.forEach(k => out[k] = localStorage.getItem('fin_' + k) || ''); return out; }
@@ -602,7 +613,7 @@ const Store = (() => {
       const data = fn(bad.length && fallback ? fallback() : res[name]);
       const parts = data == null ? [] : split(JSON.stringify(data));
       const e = {n:parts.length, g:(Date.now() % 1e9).toString(36) + Math.random().toString(36).slice(2, 4)};
-      for (let i = 0; i < parts.length; i++) await set(keyOf(name, e, i), parts[i]);
+      for (let i = 0; i < parts.length; i += 4) await Promise.all(parts.slice(i, i + 4).map((p, j) => set(keyOf(name, e, i + j), p)));
       const meta = await readMeta() || {v:1, blobs:{}};  // еще раз свежее оглавление — меняем только свою строку
       const olds = [meta.blobs[name], meta0.blobs[name]].filter(v => v != null).map(entry);
       if (parts.length) meta.blobs[name] = `${e.n}.${e.g}`; else delete meta.blobs[name];
@@ -610,15 +621,123 @@ const Store = (() => {
       const stale = new Set(); olds.forEach(o => keysOf(name, o).forEach(k => stale.add(k)));
       try { await del([...stale]); } catch (err) { console.warn('Не удалось убрать старые куски', err); }
       return data;
-    }).catch(e => {
-      console.error(e);
-      toast(String(e).includes('TOO_LONG') ? 'Не удалось сохранить: слишком большой блок данных' : 'Не удалось сохранить: ' + e);
-      throw e;
-    });
+    }).catch(e => { console.error('Сохранение не удалось', name, e); throw e; });
   }
   const save = (name, data) => update(name, () => data);
-  return {loadAll, update, save, cloud, _split:split};
+  const ping = () => enqueue(() => readMeta());
+  return {loadAll, update, save, ping, cloud, _split:split};
 })();
+
+/* ================= Очередь сохранения (Outbox) =================
+   Каждая правка сначала записывается в «журнал» на устройстве (localStorage), потом уходит в облако.
+   Пока облако не подтвердило запись, правка остается в журнале: при ошибке — повтор через несколько секунд,
+   после закрытия и нового открытия приложения — дозапись. Несколько правок одного блока объединяются в одну запись. */
+const Outbox = (() => {
+  const LS = 'fin_outbox';
+  let box = {};
+  try { box = JSON.parse(localStorage.getItem(LS) || '{}') || {}; } catch (e) { box = {}; }
+  const fallbacks = {}, waiters = {};
+  let running = false, timer = null, attempt = 0, lastErr = '', lastOk = 0, okShownUntil = 0;
+  const persist = () => { try { localStorage.setItem(LS, JSON.stringify(box)); } catch (e) {} };
+  const count = () => Object.values(box).reduce((n, b) => n + Object.keys(b.puts).length + Object.keys(b.dels).length, 0);
+  function kick(ms) { clearTimeout(timer); timer = setTimeout(flush, ms); }
+  function add(name, puts, dels, fallback) {
+    const b = box[name] || (box[name] = {puts:{}, dels:{}, v:0});
+    puts.forEach(r => { b.puts[r.id] = r; delete b.dels[r.id]; });
+    dels.forEach(id => { b.dels[id] = 1; delete b.puts[id]; });
+    b.v++;
+    if (fallback) fallbacks[name] = fallback;
+    persist(); status(); kick(400);
+    return wait(name);
+  }
+  // Обещание, которое выполнится, когда облако подтвердит все текущие правки этого блока (с итоговым списком)
+  function wait(name) {
+    const b = box[name]; if (!b) return Promise.resolve(null);
+    return new Promise(res => (waiters[name] || (waiters[name] = [])).push({v:b.v, res}));
+  }
+  async function flush() {
+    if (running) return;
+    clearTimeout(timer);
+    if (!Object.keys(box).length) { status(); return; }
+    running = true; status();
+    try {
+      for (const name of Object.keys(box)) {
+        const b = box[name]; if (!b) continue;
+        const v = b.v, puts = Object.values(b.puts), dels = Object.keys(b.dels);
+        const list = await Store.update(name, remote => mergeRecs(remote, puts, dels), fallbacks[name] || (() => localListFor(name)));
+        if (box[name] && box[name].v === v) delete box[name];
+        persist();
+        const ws = waiters[name] || [];
+        waiters[name] = ws.filter(w => w.v > v);
+        ws.filter(w => w.v <= v).forEach(w => w.res(list));
+      }
+      attempt = 0; lastErr = ''; lastOk = Date.now(); okShownUntil = Date.now() + 1800;
+    } catch (e) {
+      lastErr = String((e && e.message) || e); attempt++;
+      kick(Math.min(30000, 2000 * 2 ** Math.min(attempt, 4)));   // повтор: 4, 8, 16, 30 секунд…
+    } finally {
+      running = false; status();
+      if (!lastErr && Object.keys(box).length) kick(150);   // за время записи появились новые правки
+    }
+  }
+  function status() {
+    const n = count();
+    try { if (IN_TG && TG.isVersionAtLeast('6.2')) n ? TG.enableClosingConfirmation() : TG.disableClosingConfirmation(); } catch (e) {}
+    const el = document.getElementById('savechip'); if (!el) return;
+    let cls = '', html = '';
+    if (n && lastErr && !running) { cls = 'err'; html = `${icon('x', 14)}Не сохранено · повторить`; }
+    else if (n) { cls = 'busy'; html = `${icon('transfer', 14)}Сохранение…`; }
+    else if (Date.now() < okShownUntil) { cls = 'ok'; html = `${icon('check', 14)}Сохранено`; setTimeout(status, 1900); }
+    el.className = cls; el.innerHTML = html;
+    const info = document.getElementById('cloudInfo'); if (info) info.innerHTML = cloudInfoHtml();
+  }
+  const info = () => ({n:count(), running, lastErr, lastOk});
+  const names = () => Object.keys(box);
+  const entry = name => box[name];
+  function clear() { box = {}; persist(); status(); }
+  return {add, wait, flush, info, names, entry, clear, status};
+})();
+// Локальная копия блока — на случай, если блок в облаке поврежден
+function localListFor(name) {
+  if (name === 'accounts') return spaceOf('me').accounts;
+  if (name === 'sh_accounts') return spaceOf('sh').accounts.filter(a => !isThru(a));
+  const m = name.match(/^(sh_)?tx_(\d{4})_(\d{2})$/);
+  if (m) return spaceOf(m[1] ? 'sh' : 'me').tx.filter(t => t.date.slice(0,7) === `${m[2]}-${m[3]}`);
+  return D[name] || [];
+}
+// Наложить незаписанные правки из журнала на данные бюджета sp (после загрузки из облака)
+function overlayOutbox(sp, protect) {
+  const spc = sp === ui.space ? D : (SP[sp] || (SP[sp] = {accounts:[], tx:[]}));
+  for (const name of Outbox.names()) {
+    const m = name.match(/^(sh_)?tx_(\d{4})_(\d{2})$/), isSh = name.startsWith('sh_');
+    if (isSh !== (sp === 'sh') && !(sp === 'me' && ['cats', 'settings', 'notes'].includes(name))) continue;
+    const b = Outbox.entry(name), puts = Object.values(b.puts), dels = Object.keys(b.dels);
+    const coll = m ? 'tx' : (name === 'sh_accounts' ? 'accounts' : name);
+    if (!Array.isArray(spc[coll])) continue;
+    const gone = new Set(puts.map(r => r.id).concat(dels));
+    spc[coll] = spc[coll].filter(x => !gone.has(x.id)).concat(puts);
+    if (protect) {   // пока облако не подтвердило — правки «в приоритете» над версией из облака
+      const keyOf = r => m ? `${m[2]}-${m[3]}|${r}` : coll + '|' + r;
+      puts.forEach(r => inc(pend.put, keyOf(r.id))); dels.forEach(id => inc(pend.del, keyOf(id)));
+      Outbox.wait(name).then(() => { puts.forEach(r => dec(pend.put, keyOf(r.id))); dels.forEach(id => dec(pend.del, keyOf(id))); });
+    }
+  }
+}
+function cloudInfoHtml() {
+  const s = Outbox.info(), t = s.lastOk ? new Date(s.lastOk).toTimeString().slice(0,5) : '';
+  if (s.n && s.lastErr && !s.running) return `<b style="color:var(--red)">Не сохранено: ${s.n} ${plural(s.n, 'изменение', 'изменения', 'изменений')}.</b> Изменения хранятся на телефоне и уйдут в облако, как только Telegram ответит. Ошибка: ${esc(s.lastErr)}`;
+  if (s.n) return `Сохранение… осталось ${s.n} ${plural(s.n, 'изменение', 'изменения', 'изменений')}`;
+  return `<span style="color:var(--green)">${icon('check', 14).replace('class="i"', 'class="i" style="display:inline;vertical-align:-2px"')} Все сохранено в облако</span>${t ? ` · последняя запись в ${t}` : ''}`;
+}
+async function saveNow() {
+  toast('Сохраняю в облако…');
+  await Outbox.flush();
+  const s = Outbox.info();
+  if (s.n) { toast('Не удалось сохранить: ' + (s.lastErr || 'нет связи') + '. Изменения на телефоне, попробую еще раз'); return; }
+  try { await Store.ping(); toast('Все сохранено в облако ✓'); haptic('success'); }
+  catch (e) { toast('Облако Telegram не отвечает, проверьте интернет'); }
+  Outbox.status();
+}
 
 /* ================= Курсы валют (ЦБ РФ) =================
    Источник: cbr-xml-daily.ru — официальные курсы ЦБ в JSON. Кэшируются на устройстве.
@@ -850,7 +969,7 @@ function dropThruCopies(list) {
   const dup = (list || []).filter(a => mine.has(a.id));
   if (!dup.length) return list || [];
   const ids = dup.map(a => a.id);
-  Store.update(storeKey('accounts', 'sh'), remote => mergeRecs(remote, [], ids), () => (list || []).filter(a => !mine.has(a.id))).catch(() => {});
+  Outbox.add(storeKey('accounts', 'sh'), [], ids, () => (list || []).filter(a => !mine.has(a.id)));
   return list.filter(a => !mine.has(a.id));
 }
 const isSharedAcc = id => spaceOf('sh').accounts.some(a => a.id === id && !isThru(a));
@@ -886,7 +1005,7 @@ function syncTxTo(sp, puts = [], dels = []) {
   loc.tx = loc.tx.filter(t => !gone.has(t.id)).concat(puts);
   const byM = {}, g = m => byM[m] || (byM[m] = {puts:[], dels:[]});
   puts.forEach(t => g(t.date.slice(0,7)).puts.push(t)); dels.forEach(([id, m]) => g(m).dels.push(id));
-  return Promise.all(Object.entries(byM).map(([m, ch]) => Store.update(monthKey(m, sp), remote => mergeRecs(remote, ch.puts, ch.dels), () => loc.tx.filter(t => t.date.slice(0,7) === m))));
+  return Promise.all(Object.entries(byM).map(([m, ch]) => Outbox.add(monthKey(m, sp), ch.puts, ch.dels, () => loc.tx.filter(t => t.date.slice(0,7) === m))));
 }
 // Категории для переводов в общий бюджет — создаются сами при первом переводе
 function budgetCat(type) {
@@ -938,15 +1057,15 @@ function syncColl(key, puts = [], dels = []) {
   if (key === 'accounts' && sp === 'sh') {   // сквозная карта — это счет из «Моих»: сохраняем ее туда, а не в общий бюджет
     const mine = puts.filter(a => isThru(a));
     if (mine.length) {
-      Store.update(storeKey('accounts', 'me'), remote => mergeRecs(remote, mine, []), () => spaceOf('me').accounts).catch(() => {});
+      Outbox.add(storeKey('accounts', 'me'), mine, [], () => spaceOf('me').accounts);
       puts = puts.filter(a => !isThru(a));
       if (!puts.length && !dels.length) return Promise.resolve();
     }
   }   // если пользователь переключится, пока идет запись, — не смешиваем пространства
   puts.forEach(x => inc(pend.put, key + '|' + x.id)); dels.forEach(id => inc(pend.del, key + '|' + id));
   const done = () => { puts.forEach(x => dec(pend.put, key + '|' + x.id)); dels.forEach(id => dec(pend.del, key + '|' + id)); };
-  return Store.update(storeKey(key, sp), remote => mergeRecs(remote, puts, dels), () => key === 'accounts' && sp === 'sh' ? D.accounts.filter(a => !isThru(a)) : D[key])
-    .then(list => { done(); if (key !== 'accounts' || sp === ui.space) applyColl(key, list); }, done);
+  return Outbox.add(storeKey(key, sp), puts, dels, () => key === 'accounts' && sp === 'sh' ? D.accounts.filter(a => !isThru(a)) : D[key])
+    .then(list => { done(); if (key !== 'accounts' || sp === ui.space) applyColl(key, list); });   // выполнится только после подтверждения облаком
 }
 // puts — операции (сохраняются в месяц своей даты); dels — [[id, месяц], ...]
 function syncTx(puts = [], dels = []) {
@@ -957,8 +1076,8 @@ function syncTx(puts = [], dels = []) {
     ch.puts.forEach(t => inc(pend.put, m + '|' + t.id)); ch.dels.forEach(id => inc(pend.del, m + '|' + id));
     const done = () => { ch.puts.forEach(t => dec(pend.put, m + '|' + t.id)); ch.dels.forEach(id => dec(pend.del, m + '|' + id)); };
     const sp = ui.space;
-    return Store.update(monthKey(m, sp), remote => mergeRecs(remote, ch.puts, ch.dels), () => D.tx.filter(t => t.date.slice(0,7) === m))
-      .then(list => { done(); if (sp === ui.space) applyMonth(m, list); }, done);
+    return Outbox.add(monthKey(m, sp), ch.puts, ch.dels, () => spaceOf(sp).tx.filter(t => t.date.slice(0,7) === m))
+      .then(list => { done(); if (sp === ui.space) applyMonth(m, list); });
   }));
 }
 // Полная перезагрузка из облака (при возврате в приложение)
@@ -977,6 +1096,7 @@ async function reloadAll() {
     const otx = []; for (const [k, v] of Object.entries(res)) if (k.startsWith(opre + 'tx_') && (other === 'sh' || !k.startsWith('sh_')) && Array.isArray(v)) otx.push(...v);
     SP[other] = {accounts:res[opre + 'accounts'] || (SP[other] || {}).accounts || [], tx:otx};
     if (other === 'sh') SP.sh.accounts = dropThruCopies(SP.sh.accounts);
+    overlayOutbox(other, false);
     if (isShared()) {   // сквозные карты — свежие объекты из «Моих»
       const shIds = new Set((res.sh_accounts || []).map(a => a.id));
       D.accounts = D.accounts.filter(a => shIds.has(a.id) || pend.put.has('accounts|' + a.id)); injectThru();
@@ -1795,6 +1915,8 @@ function viewAcc() {
   }
   h += `<div class="day">Данные</div><div class="card pad">
     <div class="hint">${Store.cloud ? 'Данные хранятся в облаке Telegram и доступны на всех ваших устройствах. Их видите только вы.' : 'Тестовый режим: приложение открыто не из Telegram, данные хранятся только в этом браузере.'}</div>
+    <div class="hint" id="cloudInfo" style="margin-top:8px">${cloudInfoHtml()}</div>
+    <button class="btn" onclick="App.saveNow()">Сохранить в облако сейчас</button>
     <button class="btn sec" onclick="App.exportCSV()">Выгрузить операции (CSV)</button>
     <button class="btn sec" onclick="App.backup()">Резервная копия</button>
     <button class="btn sec" onclick="App.restore()">Восстановить из копии</button>
@@ -2022,6 +2144,7 @@ function renderQA() {
   const items = _sugg.map((sg, i) => ({fn:`App.useSuggestion(${i})`, sugg:true, label:`<b>${esc(sg.title)}</b>`, ic:catBadge(catById(sg.cat))}));
   if (ui.tab === 'ops') items.push({k:'order', label:ui.reorder ? 'Закончить порядок' : 'Порядок операций', ic:'sort', on:ui.reorder});
   if (ui.tab === 'acc' && !locked() && !ui.pinSetup) items.push({k:'order', label:ui.accReorder ? 'Закончить порядок' : 'Порядок счетов', ic:'sort', on:ui.accReorder});
+  items.push({k:'save', label:'Сохранить в облако', ic:'check'});
   items.push({k:'top', label:'Наверх', ic:'top'});
   const qa = $('#qa');
   qa.className = (ui.qaOpen ? 'open ' : '') + (ui.tab === 'cats' ? 'low' : '');
@@ -2033,6 +2156,7 @@ function renderQA() {
 function qa(k) {
   ui.qaOpen = false;
   if (k === 'top') { renderQA(); window.scrollTo({top:0, behavior:'smooth'}); return; }
+  if (k === 'save') { renderQA(); saveNow(); return; }
   if (k === 'order') { if (ui.tab === 'ops') ui.reorder = !ui.reorder; else if (ui.tab === 'acc') ui.accReorder = !ui.accReorder; render(); }
   try { IN_TG && TG.HapticFeedback.selectionChanged(); } catch (_) {}
 }
@@ -2630,6 +2754,7 @@ async function doRestore() {
   if (!data || !Array.isArray(data.accounts) || !Array.isArray(data.cats) || !Array.isArray(data.tx)) return toast('В копии нет нужных данных');
   if (!await ask(`Заменить данные? В копии: ${data.accounts.length} счетов, ${data.cats.length} категорий, ${data.tx.length} операций${data.shared ? ` и общий бюджет (${data.shared.tx.length} операций)` : ''}.`)) return;
   switchSpace('me');   // восстанавливаем, находясь в своих данных
+  Outbox.clear();      // старые незаписанные правки к восстановленной копии не относятся
   if (data.shared && Array.isArray(data.shared.tx)) {
     const old = spaceOf('sh'), shMonths = new Set([...old.tx, ...data.shared.tx].map(t => t.date.slice(0,7)));
     SP.sh = {accounts:data.shared.accounts || [], tx:data.shared.tx};
@@ -2649,7 +2774,7 @@ async function doRestore() {
 window.App = {
   fab() { if (ui.tab === 'notes') editNote(null); else newTx(); },
   editNote, saveNote, delNote, noteSearch,
-  newTx, editTx, openOther, aiGo, saveAiUrl,
+  newTx, editTx, openOther, saveNow, aiGo, saveAiUrl,
   settleToggle(id) { ui.settleOpen = ui.settleOpen === id ? null : id; render(); }, dlgAns, openCal, calPick,
   calMove(k) { cal.view = shiftMonth(cal.view, k); showSheet(); }, saveTx, delTx, dtype, pickRef, df, accView,
   moveCat, moveTx, moveAcc, pick,
@@ -2741,6 +2866,8 @@ async function init() {
       SP.sh = {accounts:res.sh_accounts || [], tx:shTx};
       SP.sh.accounts = dropThruCopies(SP.sh.accounts);
     }
+    overlayOutbox('me', true); overlayOutbox('sh', false);   // незаписанные правки с прошлого раза
+    Outbox.flush();
   } catch (e) {
     $('#view').innerHTML = `<div class="empty">Не удалось загрузить данные: ${esc(e)}<button class="btn" onclick="location.reload()">Повторить</button></div>`;
     return;
@@ -2749,6 +2876,9 @@ async function init() {
   // Вернулись в приложение (с другого устройства могли что-то добавить) — подтягиваем свежие данные
   generateInterest();
   Rates.retry();   // свежий курс ЦБ при запуске
+  // Сворачивают приложение — сразу дописываем все в облако, не дожидаясь паузы
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') Outbox.flush(); });
+  window.addEventListener('online', () => Outbox.flush());
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { Rates.retry(); reloadAll().then(generateInterest); } });
   if (IN_TG) { try { TG.onEvent('activated', reloadAll); } catch (e) {} }
 }
