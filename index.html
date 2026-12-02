@@ -174,7 +174,8 @@ label textarea{resize:vertical}
 .ic.pk{color:#e9829f;background:#e9829f22}
 .paytag{color:#7f9bb8;font-weight:500}
 .spaceseg button{display:flex;align-items:center;justify-content:center;gap:6px}
-.spaceseg button .i{width:16px;height:16px}
+.spaceseg button .i{width:16px;height:16px;flex:none;overflow:visible}
+.spaceseg button span{line-height:16px}
 .spaceseg button.on.sh{background:#e9829f;color:#fff}
 .ownhead b{font-size:16px}
 .ownhead .hint{margin-left:auto;font-weight:600;color:var(--text)}
@@ -2482,7 +2483,7 @@ function txForm() {
   let h = sheetHead(d.id ? 'Редактирование' : 'Новая операция');
   // В какой бюджет записать: можно перенести операцию из «Моих» в общий и обратно
   const canMove = !d.link && !d.auto;
-  if (canMove) h += `<div class="seg spaceseg"><button class="${!isShared() ? 'on' : ''}" onclick="App.dspace('me')">${icon('baby', 16)} Мои</button><button class="${isShared() ? 'on sh' : ''}" onclick="App.dspace('sh')">${icon('heart', 16)} Общий бюджет</button></div>`
+  if (canMove) h += `<div class="seg spaceseg"><button class="${!isShared() ? 'on' : ''}" onclick="App.dspace('me')">${icon('baby', 16).replace('viewBox="0 0 24 24"', 'viewBox="3.5 3 17 19"')}<span>Мои</span></button><button class="${isShared() ? 'on sh' : ''}" onclick="App.dspace('sh')">${icon('heart', 16).replace('viewBox="0 0 24 24"', 'viewBox="3 4.5 18 17"')}<span>Общий бюджет</span></button></div>`
     + (d.moveFrom && d.moveFrom !== ui.space ? `<div class="hint pad" style="margin-top:-4px">Операция переедет ${isShared() ? 'из «Моих» в общий бюджет' : 'из общего бюджета в «Мои»'} после сохранения.</div>` : '');
   h += `<div class="seg">${Object.entries(TYPES).map(([k, l]) => `<button class="${d.type === k ? 'on t-' + k : ''}" onclick="App.dtype('${k}')">${l}</button>`).join('')}</div>`;
   if (isT) {
