@@ -172,6 +172,7 @@ label textarea{resize:vertical}
 .ownhead{display:flex;align-items:center;gap:8px;margin:18px 4px 2px}
 .ownhead .ic{width:26px;height:26px;flex:none}
 .ic.pk{color:#e9829f;background:#e9829f22}
+.paytag{color:#7f9bb8;font-weight:500}
 .spaceseg button{display:flex;align-items:center;justify-content:center;gap:6px}
 .spaceseg button .i{width:16px;height:16px}
 .spaceseg button.on.sh{background:#e9829f;color:#fff}
@@ -1299,8 +1300,8 @@ function txRow(t, mv) {
     title = t.title || (c ? c.name : TYPES[t.type]);
     const hrt = icon('heart', 12).replace('viewBox="0 0 24 24"', 'viewBox="3.4 5 17.2 16.6"').replace('class="i"', 'class="i" style="display:inline-block;width:.84em;height:.81em;vertical-align:-.07em;margin-right:2px;stroke-width:2.4"');   // контурное сердечко высотой с заглавную букву (символ ♥ на Android рисуется красным эмодзи)
     // Кто оплатил трату общего бюджета: по владельцу счета списания
-    const payer = (() => { const o = ownerOf(accById(t.acc)); return o === 'pool' ? 'из общих' : o === 'me' ? 'плачу я' : 'платит ' + esc(whoName(o)); })();
-    const payTag = `<span style="color:var(--text);font-weight:500">${payer}</span> · `;
+    const payer = (() => { const o = ownerOf(accById(t.acc)); return o === 'pool' ? 'оплачено из общих' : o === 'me' ? 'оплачено мной' : 'оплачено: ' + esc(whoName(o)); })();
+    const payTag = `<span class="paytag">${payer}</span> · `;
     const whoTag = t._sp === 'sh' ? `<span style="color:#e9829f;font-weight:600">${hrt}Общий${t.type === 'expense' || t.type === 'refund' ? ' · ' + esc(whoName(t.who)) : ''}</span> · ${t.type === 'expense' || t.type === 'refund' ? payTag : ''}`
       : t._sp === 'me' ? `<span style="color:var(--accent);font-weight:600">Из моих</span> · `
       : isShared() && (t.type === 'expense' || t.type === 'refund') ? `<span style="color:${!t.who || t.who === 'both' ? '#f08aa8' : 'var(--accent)'};font-weight:600">${esc(whoName(t.who))}</span> · ${payTag}`
