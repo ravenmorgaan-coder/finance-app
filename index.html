@@ -217,7 +217,10 @@ html[data-space="sh"] #fab{background:#f08aa8;color:#fff;box-shadow:0 6px 24px r
 .mid{flex:1;min-width:0}
 .tt{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub{color:var(--hint);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tag{font-size:12px;color:var(--orange);margin-top:2px}
+.tag{display:inline-flex;align-items:center;gap:4px;max-width:100%;font-size:11.5px;line-height:1.3;color:var(--hint);background:var(--soft);border-radius:7px;padding:3px 8px;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag .i{width:12px;height:12px;flex:none}
+.tag span{overflow:hidden;text-overflow:ellipsis}
+.tag.or{color:var(--orange);background:color-mix(in srgb, var(--orange) 12%, transparent)}
 .note{font-size:12.5px;color:var(--hint);font-style:italic;margin-top:2px;white-space:pre-wrap;word-break:break-word}
 .amt{text-align:right;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums}
 .amt .hint{font-weight:400}
@@ -1292,9 +1295,12 @@ function txRow(t, mv) {
     ico = t.type === 'refund' ? `<div class="ic" style="color:var(--orange)">${icon('refund', 20)}</div>` : catBadge(c);
     title = t.title || (c ? c.name : TYPES[t.type]);
     const hrt = icon('heart', 12).replace('viewBox="0 0 24 24"', 'viewBox="3.4 5 17.2 16.6"').replace('class="i"', 'class="i" style="display:inline-block;width:.84em;height:.81em;vertical-align:-.07em;margin-right:2px;stroke-width:2.4"');   // контурное сердечко высотой с заглавную букву (символ ♥ на Android рисуется красным эмодзи)
-    const whoTag = t._sp === 'sh' ? `<span style="color:#e9829f;font-weight:600">${hrt}Общий${t.type === 'expense' || t.type === 'refund' ? ' · ' + esc(whoName(t.who)) : ''}</span> · `
+    // Кто оплатил трату общего бюджета: по владельцу счета списания
+    const payer = (() => { const o = ownerOf(accById(t.acc)); return o === 'pool' ? 'из общих' : o === 'me' ? 'плачу я' : 'платит ' + esc(whoName(o)); })();
+    const payTag = `<span style="color:var(--text);font-weight:500">${payer}</span> · `;
+    const whoTag = t._sp === 'sh' ? `<span style="color:#e9829f;font-weight:600">${hrt}Общий${t.type === 'expense' || t.type === 'refund' ? ' · ' + esc(whoName(t.who)) : ''}</span> · ${t.type === 'expense' || t.type === 'refund' ? payTag : ''}`
       : t._sp === 'me' ? `<span style="color:var(--accent);font-weight:600">Из моих</span> · `
-      : isShared() && (t.type === 'expense' || t.type === 'refund') ? `<span style="color:${!t.who || t.who === 'both' ? '#f08aa8' : 'var(--accent)'};font-weight:600">${esc(whoName(t.who))}</span> · `
+      : isShared() && (t.type === 'expense' || t.type === 'refund') ? `<span style="color:${!t.who || t.who === 'both' ? '#f08aa8' : 'var(--accent)'};font-weight:600">${esc(whoName(t.who))}</span> · ${payTag}`
       : isShared() && t.type === 'income' && t.who ? `<span style="color:var(--accent);font-weight:600">Взнос: ${t.who === 'me' ? 'я' : esc(whoName(t.who))}</span> · `
       : !isShared() && t.type === 'expense' && t.who && t.who !== 'me' ? `<span style="color:#f08aa8;font-weight:600">Трата: ${esc(whoName(t.who))}</span> · `
       : t.link && !isShared() ? `<span style="color:#f08aa8;font-weight:600">${hrt}в общий</span> · ` : '';
@@ -1307,9 +1313,9 @@ function txRow(t, mv) {
     const aCur = accCur(t.acc);   // оплата картой в другой валюте: показываем и сколько списано со счета
     if (t.accAmt != null && aCur !== 'RUB' && aCur !== cur) small = money(t.accAmt, sg, aCur) + (small ? ' · ' + small : '');
   }
-  if (t.type === 'expense' || t.type === 'income') { const r = refundedSum(t.id); if (r > 0) extra = `<div class="tag">возвращено ${money(r, '', cur)} · чистый ${t.type === 'expense' ? 'расход' : 'доход'} ${money(t.amount - r, '', cur)}</div>`; }
-  if (t.type === 'refund') { const o = t.ref && txById(t.ref); extra = `<div class="tag">${isIncRefund(t) ? 'возврат дохода' : 'возврат'}${o ? ` за «${esc(o.title || catPath(o.cat) || 'операцию')}» от ${shortDate(o.date)} (${money(o.amount, '', curOf(o))})` : ''}</div>`; }
-  if (t.auto === 'int') extra += `<div class="tag" style="color:var(--hint)">начислено автоматически</div>`;
+  if (t.type === 'expense' || t.type === 'income') { const r = refundedSum(t.id); if (r > 0) extra = `<div class="tag or">${icon('refund', 12)}<span>вернули ${money(r, '', cur)} · итого ${money(t.amount - r, '', cur)}</span></div>`; }
+  if (t.type === 'refund') { const o = t.ref && txById(t.ref); extra = `<div class="tag or">${icon('refund', 12)}<span>${o ? `за ${shortDate(o.date)} · ${money(o.amount, '', curOf(o))} · ${esc(o.title || catPath(o.cat) || 'операция')}` : (isIncRefund(t) ? 'возврат дохода' : 'возврат')}</span></div>`; }
+  if (t.auto === 'int') extra += `<div class="tag">начислено автоматически</div>`;
   // Заметки в общем списке не показываем — они видны, когда открываешь операцию
   const click = t._sp ? `App.openOther('${t.id}','${t._sp}')` : `App.editTx('${t.id}')`;
   return `<div class="row" ${mv ? '' : `onclick="${click}"`}>${ico}<div class="mid"><div class="tt">${esc(title)}</div><div class="sub">${sub}</div>${extra}</div><div class="amt ${cls}">${amt}${small ? `<div class="rub">${small}</div>` : ''}</div>${mv || ''}</div>`;
@@ -1329,15 +1335,21 @@ function groupByDay(list, reorder) {
 // Сдвиг операции на одну позицию внутри своего дня
 const opsVisible = t => ui.filter === 'all' || t.type === ui.filter;
 function moveTx(id, dir) {
-  const t = txById(id); if (!t) return;
-  const vis = D.tx.filter(x => x.date === t.date && opsVisible(x)).sort(sortTx);
+  // В списке дня есть и сквозные операции из второго бюджета (по валютным картам) — двигаем их вместе со своими
+  const other = isShared() ? 'me' : 'sh', ids = new Set(thruAccs().map(a => a.id));
+  const foreign = new Set(spaceOf(other).tx.filter(x => !x.link && (ids.has(x.acc) || ids.has(x.to))));
+  const pool = D.tx.concat([...foreign]);
+  const t = pool.find(x => x.id === id); if (!t) return;
+  const vis = pool.filter(x => x.date === t.date && opsVisible(x)).sort(sortTx);
   const nb = vis[vis.indexOf(t) + dir]; if (!nb) return;
-  const full = D.tx.filter(x => x.date === t.date).sort(sortTx);
+  const full = pool.filter(x => x.date === t.date).sort(sortTx);
   const i = full.indexOf(t), j = full.indexOf(nb);
   [full[i], full[j]] = [full[j], full[i]];
   const puts = [];
   full.forEach((x, k) => { if (x.pos !== k) { x.pos = k; puts.push(x); } });
-  if (puts.length) syncTx(puts);
+  const own = puts.filter(x => !foreign.has(x)), theirs = puts.filter(x => foreign.has(x));
+  if (own.length) syncTx(own);
+  if (theirs.length) syncTxTo(other, theirs);
   try { IN_TG && TG.HapticFeedback.selectionChanged(); } catch (_) {}
   renderOpsList();
 }
@@ -1373,7 +1385,7 @@ function renderOpsList() {
   const q = ui.search.trim().toLowerCase();
   const match = txMatcher(q);
   const reorder = ui.reorder && !q;
-  const list = D.tx.concat(reorder ? [] : crossTx()).filter(t =>
+  const list = D.tx.concat(crossTx()).filter(t =>
     (match ? match(t) : t.date.slice(0,7) === ui.month) &&
     (ui.filter === 'all' || t.type === ui.filter)).sort(sortTx);
   $('#opsList').innerHTML = (q ? `<div class="hint pad">Поиск по всем месяцам: ${list.length}</div>` : '') +
