@@ -1505,20 +1505,15 @@ function settleBlock() {
 }
 
 /* ===== 1. Сравнение с прошлым периодом =====
-   Месяц — с прошлым месяцем, год — с прошлым годом. Если смотрим текущий месяц, сравниваем честно:
-   те же дни (1–9 ноября против 1–9 октября), иначе в начале месяца всегда было бы «меньше». */
+   Только по итогам: месяц — когда он закончился (с прошлым месяцем), год — когда закончился (с прошлым годом).
+   Для текущего месяца или года блок не показываем. */
 function compareBlock(cur) {
   const isM = ui.anPeriod === 'month', type = ui.anType, today = todayStr();
+  if (isM ? ui.anMonth >= today.slice(0,7) : ui.anMonth.slice(0,4) >= today.slice(0,4)) return '';
   let prev, label, curA = cur;
   if (isM) {
     const pm = shiftMonth(ui.anMonth, -1), pname = MONTHS_PREP[+pm.slice(5) - 1];
-    if (ui.anMonth === today.slice(0,7)) {
-      const day = +today.slice(8,10), lastPrev = new Date(+pm.slice(0,4), +pm.slice(5), 0).getDate(), upto = Math.min(day, lastPrev);
-      const curTo = ui.anMonth + '-' + pad(day), prevTo = pm + '-' + pad(upto);
-      curA = analyzeBy(d => d.slice(0,7) === ui.anMonth && d <= curTo);
-      prev = analyzeBy(d => d.slice(0,7) === pm && d <= prevTo);
-      label = `чем за 1–${upto} ${MONTHS_GEN[+pm.slice(5) - 1]}`;
-    } else { prev = analyze(m => m === pm); label = `чем в ${pname}`; }
+    prev = analyze(m => m === pm); label = `чем в ${pname}`;
   } else {
     const py = String(+ui.anMonth.slice(0,4) - 1);
     prev = analyze(m => m.slice(0,4) === py); label = `чем в ${py} году`;
