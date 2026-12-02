@@ -180,6 +180,24 @@ label textarea{resize:vertical}
 .ownhead b{font-size:16px}
 .ownhead .hint{margin-left:auto;font-weight:600;color:var(--text)}
 .ownsep{height:2px}
+.notecard{background:linear-gradient(135deg, color-mix(in srgb, #e9829f 16%, var(--card)), color-mix(in srgb, #f6c9a8 18%, var(--card)));border:1px solid color-mix(in srgb, #e9829f 25%, transparent);border-radius:14px;padding:12px 14px;margin-bottom:12px;cursor:pointer}
+.nc-head{display:flex;align-items:center;gap:8px}
+.nc-head b{font-size:16px}
+.nc-head > .i{margin-left:auto;color:var(--hint)}
+.nc-ic{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:#e9829f;color:#fff}
+.nc-ic .i{width:17px;height:17px}
+.nc-n{font-size:12px;font-weight:600;color:#c4607e;background:color-mix(in srgb, #e9829f 18%, transparent);border-radius:999px;padding:1px 8px}
+.nc-n:empty{display:none}
+.nc-last{margin:10px 2px 0;display:flex;flex-direction:column;gap:2px;min-width:0}
+.nc-last b{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nc-last span{font-size:13px;color:var(--hint);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+.nc-add{display:inline-flex;align-items:center;gap:6px;margin-top:10px;border:0;border-radius:10px;padding:7px 12px;font:inherit;font-size:13px;font-weight:600;background:#e9829f;color:#fff;cursor:pointer}
+.nc-add .i{width:16px;height:16px}
+.themerow{display:flex;align-items:center;gap:10px;padding:10px 14px 2px;border-top:1px solid var(--line)}
+.themes-in{padding:6px 8px 10px}
+.menuhead{display:flex;align-items:center;gap:10px;margin:2px 0 12px}
+.menuhead b{font-size:18px}
+.menuhead .mv{width:38px;height:36px}
 .sbreak{grid-column:1/-1;background:var(--soft);border-radius:10px;padding:8px 10px;margin-top:4px}
 .sbl{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--hint);padding:2px 0 2px 10px}
 .sbl.st{color:var(--text);font-weight:600;padding-left:0;margin-top:4px}
@@ -399,8 +417,7 @@ label>input,label>select,label>textarea{margin-top:4px}
   <button data-tab="ops">Операции</button>
   <button data-tab="an">Аналитика</button>
   <button data-tab="acc">Счета</button>
-  <button data-tab="cats">Категории</button>
-  <button data-tab="notes">Заметки</button>
+  <button data-tab="menu">Меню</button>
 </nav>
 <div id="sheet" class="hidden"><div class="backdrop" onclick="App.back()"></div><div class="panel" id="panel"></div></div>
 <div id="toast"></div>
@@ -468,6 +485,7 @@ const ICONS = {
   ops:'<path d="M4 7h16M4 12h10M4 17h13"/>',
   an:'<path d="M6 20V11M12 20V5M18 20v-6"/>',
   acc:'<rect x="3" y="6" width="18" height="12" rx="3"/><path d="M3 10.5h18"/>',
+  menu:'<rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/>',
   notes:'<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h5"/>',
   cats:'<circle cx="7.5" cy="7.5" r="3"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.5"/><circle cx="16.5" cy="16.5" r="3"/>',
   search:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
@@ -707,6 +725,7 @@ const Outbox = (() => {
     else if (Date.now() < okShownUntil) { cls = 'ok'; html = `${icon('check', 14)}Сохранено`; setTimeout(status, 1900); }
     el.className = cls; el.innerHTML = html;
     const info = document.getElementById('cloudInfo'); if (info) info.innerHTML = cloudInfoHtml();
+    const mc = document.getElementById('menuCloud'); if (mc) mc.innerHTML = menuCloudText();
   }
   const info = () => ({n:count(), running, lastErr, lastOk});
   const names = () => Object.keys(box);
@@ -1221,13 +1240,67 @@ const sheetHead = title => `<div class="sh-head"><b>${title}</b><button class="x
 function render() {
   syncTheme();
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === ui.tab));
-  $('#fab').style.display = ui.tab === 'cats' ? 'none' : '';
-  $('#fab').setAttribute('aria-label', ui.tab === 'notes' ? 'Новая заметка' : 'Добавить операцию');
+  const fabOff = ui.tab === 'menu' && ui.menuPage !== 'notes';
+  $('#fab').style.display = fabOff ? 'none' : '';
+  $('#fab').setAttribute('aria-label', ui.tab === 'menu' ? 'Новая заметка' : 'Добавить операцию');
+  try { if (IN_TG && !stack.length) (ui.tab === 'menu' && ui.menuPage) ? TG.BackButton.show() : TG.BackButton.hide(); } catch (e) {}
   renderQA();
-  const bar = isShared() && ui.tab !== 'cats' && ui.tab !== 'notes' ? `<div class="spacebar" onclick="App.space('me')">${icon('heart', 16)}<b>Общий бюджет</b>${partners().length ? `<span>с ${esc(partners().map(p => p.name).join(', '))}</span>` : ''}<i>к моим →</i></div>` : '';
+  const bar = isShared() && ui.tab !== 'menu' ? `<div class="spacebar" onclick="App.space('me')">${icon('heart', 16)}<b>Общий бюджет</b>${partners().length ? `<span>с ${esc(partners().map(p => p.name).join(', '))}</span>` : ''}<i>к моим →</i></div>` : '';
   document.documentElement.dataset.space = ui.space;
-  $('#view').innerHTML = bar + ({ops:viewOps, an:viewAn, acc:viewAcc, cats:viewCats, notes:viewNotes})[ui.tab]();
+  $('#view').innerHTML = bar + ({ops:viewOps, an:viewAn, acc:viewAcc, menu:viewMenu})[ui.tab]();
   if (ui.tab === 'ops') renderOpsList();
+}
+
+/* ================= Меню =================
+   Вкладка «Меню»: темы, заметки, категории и служебные разделы (данные и облако, ИИ-ввод, пин-код). */
+function themesCard() {
+  const cur = themeSetting();
+  const sw = colors => `<span class="tsw">${colors.map(c => `<i style="background:${c}"></i>`).join('')}</span>`;
+  return `<div class="card themes">${[['default', 'Фиолетовая', ['#1a0d33', '#b9a2ff', '#2a1d4d']], ['asia', 'Азия', ['#f3eee3', '#4f6d8f', '#d4705f']], ['garden', 'Матча', ['#f3eee4', '#6f8f5a', '#e9829f']]].map(([t, name, colors]) =>
+    `<button class="tbtn ${cur === t ? 'on' : ''}" onclick="App.setTheme('${t}')">${sw(colors)}<span>${name}</span></button>`).join('')}</div>`;
+}
+const menuRow = (p, ic, title, sub) => `<div class="row" onclick="App.menu('${p}')"><div class="ic">${icon(ic, 20)}</div><div class="mid"><div class="tt">${title}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div><span class="hint">${icon('right', 18)}</span></div>`;
+const menuHead = title => `<div class="menuhead"><button class="mv" onclick="App.menu()" aria-label="Назад">${icon('left', 20)}</button><b>${title}</b></div>`;
+const menuCloudText = () => { const s = Outbox.info(); return s.n ? (s.lastErr && !s.running ? '<span style="color:var(--red)">не сохранено</span>' : 'сохранение…') : 'все сохранено · копия, выгрузка'; };
+// Заметки — отдельный цветной блок: последняя заметка и кнопка «новая»
+function notesCard() {
+  const last = [...D.notes].sort((a, b) => (b.upd || 0) - (a.upd || 0))[0], np = last ? noteParts(last) : null;
+  return `<div class="notecard" onclick="App.menu('notes')">
+    <div class="nc-head"><span class="nc-ic">${icon('notes', 18)}</span><b>Заметки</b><span class="nc-n">${D.notes.length || ''}</span>${icon('right', 18)}</div>
+    ${np ? `<div class="nc-last"><b>${esc(np.title || 'Без заголовка')}</b>${np.body ? `<span>${esc(np.body)}</span>` : ''}</div>` : `<div class="nc-last"><span>Мысли о финансах: планы, цели, выводы за месяц</span></div>`}
+    <button class="nc-add" onclick="event.stopPropagation();App.newNote()">${icon('plus', 16)} Новая заметка</button>
+  </div>`;
+}
+function viewMenu() {
+  const p = ui.menuPage;
+  if (p === 'notes') return menuHead('Заметки') + viewNotes();
+  if (p === 'cats') return menuHead('Категории') + viewCats();
+  if (p === 'themes') return menuHead('Тема оформления') + themesCard();
+  // Данные и пин-код защищены пин-кодом, как «Счета»
+  if ((p === 'data' || p === 'pin') && (ui.pinSetup || locked())) { if (!ui.pinSetup) pin.mode = 'unlock'; return menuHead(p === 'pin' ? 'Пин-код' : 'Данные и облако') + viewPin(); }
+  if (p === 'data') return menuHead('Данные и облако') + `<div class="card pad">
+    <div class="hint">${Store.cloud ? 'Данные хранятся в облаке Telegram и доступны на всех ваших устройствах. Их видите только вы.' : 'Тестовый режим: приложение открыто не из Telegram, данные хранятся только в этом браузере.'}</div>
+    <div class="hint" id="cloudInfo" style="margin-top:8px">${cloudInfoHtml()}</div>
+    <button class="btn" onclick="App.saveNow()">Сохранить в облако сейчас</button>
+    <button class="btn sec" onclick="App.exportCSV()">Выгрузить операции (CSV)</button>
+    <button class="btn sec" onclick="App.backup()">Резервная копия</button>
+    <button class="btn sec" onclick="App.restore()">Восстановить из копии</button>
+  </div>
+  ` + usageBlock();
+  if (p === 'ai') return menuHead('ИИ-ввод') + `<div class="card pad">
+    <div class="hint">Адрес вашего сервера (Cloudflare Worker). Когда он указан, на вкладке «Операции» появляется строка: продиктуйте трату с микрофона клавиатуры, и ИИ заполнит операцию сам.</div>
+    <input id="aiUrl" class="search" style="padding-left:12px!important;margin-top:8px" type="url" inputmode="url" value="${esc(aiUrl())}" placeholder="https://….workers.dev">
+    <button class="btn sec" onclick="App.saveAiUrl()">Сохранить адрес</button>
+  </div>
+  `;
+  if (p === 'pin') return menuHead('Пин-код') + `<div class="card pad">
+    <div class="hint">${pinOn() ? 'Страница «Счета» открывается по пин-коду. Если свернуть приложение — код не спросит, если закрыть — спросит снова.' : 'Пин-код не установлен: «Счета» открываются без него.'}</div>
+    ${pinOn() ? `<button class="btn sec" onclick="App.pinChange()">Сменить пин-код</button><button class="btn danger" onclick="App.pinOff()">Отключить пин-код</button>`
+      : `<button class="btn sec" onclick="App.pinChange()">Установить пин-код</button>`}
+  </div>`;
+  return notesCard()
+    + `<div class="card">${menuRow('cats', 'cats', 'Категории', 'Расходы и доходы, подкатегории, иконки')}${menuRow('themes', 'palette', 'Тема оформления', ({default:'Фиолетовая', asia:'Азия', garden:'Матча'})[themeSetting()] || 'Фиолетовая')}</div>`
+    + `<div class="card">${menuRow('data', 'shield', 'Данные и облако', `<span id="menuCloud">${menuCloudText()}</span>`)}${menuRow('ai', 'sparkle', 'ИИ-ввод', aiUrl() ? 'включен' : 'выключен')}${menuRow('pin', 'lock', 'Пин-код', pinOn() ? 'включен' : 'не установлен')}</div>`;
 }
 
 /* ================= Заметки =================
@@ -1817,7 +1890,7 @@ async function pinHash(p) {
 const pin = {entry:'', mode:'unlock', first:'', err:''};   // mode: unlock | set1 | set2
 function viewPin() {
   const titles = {unlock:'Введите пин-код', set1:pinOn() ? 'Новый пин-код' : 'Придумайте пин-код', set2:'Повторите пин-код'};
-  const sub = pin.err || (pin.mode === 'unlock' ? 'Страница «Счета» защищена' : 'Он будет нужен, чтобы открыть «Счета»');
+  const sub = pin.err || (pin.mode === 'unlock' ? (ui.tab === 'menu' ? 'Раздел защищен пин-кодом' : 'Страница «Счета» защищена') : 'Он будет нужен, чтобы открыть «Счета» и данные');
   const keys = ['1','2','3','4','5','6','7','8','9', pin.mode === 'unlock' ? '' : 'skip', '0', 'del'];
   return `<div class="pin"><div class="lock">${icon('lock', 26)}</div><h2>${titles[pin.mode]}</h2>
     <div class="hint" style="${pin.err ? 'color:var(--red)' : ''}">${sub}</div>
@@ -1968,24 +2041,6 @@ function viewAcc() {
       <div class="hint" style="margin:-4px 4px 0">Общая трата делится поровну между всеми участниками.</div>`;
     return h;
   }
-  h += `<div class="day">Данные</div><div class="card pad">
-    <div class="hint">${Store.cloud ? 'Данные хранятся в облаке Telegram и доступны на всех ваших устройствах. Их видите только вы.' : 'Тестовый режим: приложение открыто не из Telegram, данные хранятся только в этом браузере.'}</div>
-    <div class="hint" id="cloudInfo" style="margin-top:8px">${cloudInfoHtml()}</div>
-    <button class="btn" onclick="App.saveNow()">Сохранить в облако сейчас</button>
-    <button class="btn sec" onclick="App.exportCSV()">Выгрузить операции (CSV)</button>
-    <button class="btn sec" onclick="App.backup()">Резервная копия</button>
-    <button class="btn sec" onclick="App.restore()">Восстановить из копии</button>
-  </div>
-  <div class="day">ИИ-ввод</div><div class="card pad">
-    <div class="hint">Адрес вашего сервера (Cloudflare Worker). Когда он указан, на вкладке «Операции» появляется строка: продиктуйте трату с микрофона клавиатуры, и ИИ заполнит операцию сам.</div>
-    <input id="aiUrl" class="search" style="padding-left:12px!important;margin-top:8px" type="url" inputmode="url" value="${esc(aiUrl())}" placeholder="https://….workers.dev">
-    <button class="btn sec" onclick="App.saveAiUrl()">Сохранить адрес</button>
-  </div>
-  <div class="day">Пин-код</div><div class="card pad">
-    <div class="hint">${pinOn() ? 'Страница «Счета» открывается по пин-коду. Если свернуть приложение — код не спросит, если закрыть — спросит снова.' : 'Пин-код не установлен: «Счета» открываются без него.'}</div>
-    ${pinOn() ? `<button class="btn sec" onclick="App.pinChange()">Сменить пин-код</button><button class="btn danger" onclick="App.pinOff()">Отключить пин-код</button>`
-      : `<button class="btn sec" onclick="App.pinChange()">Установить пин-код</button>`}
-  </div>` + usageBlock();
   return h;
 }
 
@@ -2110,10 +2165,7 @@ function accView(id) {
 }
 
 function viewCats() {
-  const cur = themeSetting();
-  const sw = (t, colors) => `<span class="tsw">${colors.map(c => `<i style="background:${c}"></i>`).join('')}</span>`;
-  let h = `<div class="card themes">${[['default', 'Фиолетовая', ['#1a0d33', '#b9a2ff', '#2a1d4d']], ['asia', 'Азия', ['#f3eee3', '#4f6d8f', '#d4705f']], ['garden', 'Матча', ['#f3eee4', '#6f8f5a', '#e9829f']]].map(([t, name, colors]) =>
-      `<button class="tbtn ${cur === t ? 'on' : ''}" onclick="App.setTheme('${t}')">${sw(t, colors)}<span>${name}</span></button>`).join('')}</div>`;
+  let h = '';
   h += seg('catTab', [['expense','Расходы'],['income','Доходы']]) + '<div class="card">';
   const ps = parents(ui.catTab);
   if (!ps.length) h += '<div class="empty">Категорий пока нет</div>';
@@ -2195,14 +2247,14 @@ function useSuggestion(i) {
 }
 function renderQA() {
   // Сверху вниз: предложения частых расходов, затем «Порядок», затем «Наверх»
-  _sugg = ui.tab === 'cats' || ui.tab === 'notes' ? [] : suggestions();
+  _sugg = ui.tab === 'menu' ? [] : suggestions();
   const items = _sugg.map((sg, i) => ({fn:`App.useSuggestion(${i})`, sugg:true, label:`<b>${esc(sg.title)}</b>`, ic:catBadge(catById(sg.cat))}));
   if (ui.tab === 'ops') items.push({k:'order', label:ui.reorder ? 'Закончить порядок' : 'Порядок операций', ic:'sort', on:ui.reorder});
   if (ui.tab === 'acc' && !locked() && !ui.pinSetup) items.push({k:'order', label:ui.accReorder ? 'Закончить порядок' : 'Порядок счетов', ic:'sort', on:ui.accReorder});
   items.push({k:'save', label:'Сохранить в облако', ic:'check'});
   items.push({k:'top', label:'Наверх', ic:'top'});
   const qa = $('#qa');
-  qa.className = (ui.qaOpen ? 'open ' : '') + (ui.tab === 'cats' ? 'low' : '');
+  qa.className = (ui.qaOpen ? 'open ' : '') + (ui.tab === 'menu' && ui.menuPage !== 'notes' ? 'low' : '');
   qa.innerHTML = `<div class="qa-items">${_sugg.length ? '<div class="qa-head">Частые расходы</div>' : ''}${items.map((it, i) =>
       `<button class="qa-item ${it.on ? 'on' : ''} ${it.sugg ? 'sugg' : ''} ${i === _sugg.length - 1 ? 'last-sugg' : ''}" onclick="${it.fn || `App.qa('${it.k}')`}"><span>${it.label}</span><i>${it.sugg ? it.ic : icon(it.ic, 20)}</i></button>`).join('')}</div>
     <button class="qa-main" onclick="App.qaToggle()" aria-label="Быстрые действия">${icon(ui.qaOpen ? 'x' : 'bolt', 20)}</button>`;
@@ -2221,12 +2273,15 @@ function openSheet(fn) { stack.push(fn); showSheet(); }
 function showSheet() {
   const fn = stack[stack.length - 1];
   const bb = TG && TG.BackButton;
-  if (!fn) { $('#sheet').classList.add('hidden'); document.body.classList.remove('lock'); try { IN_TG && bb.hide(); } catch (e) {} return; }
+  if (!fn) { $('#sheet').classList.add('hidden'); document.body.classList.remove('lock'); try { IN_TG && (ui.tab === 'menu' && ui.menuPage ? bb.show() : bb.hide()); } catch (e) {} return; }
   $('#panel').innerHTML = fn();
   $('#sheet').classList.remove('hidden'); document.body.classList.add('lock');
   try { IN_TG && bb.show(); } catch (e) {}
 }
-function back() { stack.pop(); showSheet(); }
+function back() {
+  if (!stack.length && ui.tab === 'menu' && ui.menuPage) { ui.menuPage = null; render(); window.scrollTo(0, 0); return; }
+  stack.pop(); showSheet();
+}
 
 // ok = true — с аккуратной галочкой-иконкой слева (вместо символа «✓», который на Android рисуется по-разному)
 function toast(msg, ok) { const t = $('#toast'); t.innerHTML = (ok ? `<span class="tok">${icon('check', 13)}</span>` : '') + esc(msg); t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2200); }
@@ -2850,7 +2905,9 @@ async function doRestore() {
 
 /* ================= Связка с кнопками ================= */
 window.App = {
-  fab() { if (ui.tab === 'notes') editNote(null); else newTx(); },
+  fab() { if (ui.tab === 'menu') editNote(null); else newTx(); },
+  menu(p) { ui.menuPage = p || null; render(); window.scrollTo(0, 0); },
+  newNote() { ui.menuPage = 'notes'; render(); editNote(null); },
   editNote, saveNote, delNote, noteSearch,
   newTx, editTx, openOther, dspace, saveNow, aiGo, saveAiUrl,
   settleToggle(id) { ui.settleOpen = ui.settleOpen === id ? null : id; render(); }, dlgAns, openCal, calPick,
@@ -2933,7 +2990,7 @@ async function init() {
     try { TG.setHeaderColor('#1a0d33'); TG.setBackgroundColor('#0d0619'); TG.setBottomBarColor && TG.setBottomBarColor('#160d2c'); } catch (e) {}
   }
   { let t0 = 'default'; try { t0 = localStorage.getItem('fin_theme_local') || 'default'; } catch (e) {} applyTheme(t0); }   // сразу, до загрузки
-  document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { ui.tab = b.dataset.tab; ui.qaOpen = false; render(); window.scrollTo(0, 0); });
+  document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { ui.tab = b.dataset.tab; if (ui.tab === 'menu') ui.menuPage = null; ui.qaOpen = false; render(); window.scrollTo(0, 0); });
   try {
     const res = await Store.loadAll();
     if (!res) { seed(); await Store.save('accounts', D.accounts); await Store.save('cats', D.cats); }
