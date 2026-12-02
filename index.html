@@ -216,7 +216,9 @@ html[data-space="sh"] #fab{background:#f08aa8;color:#fff;box-shadow:0 6px 24px r
 .tsw{display:flex}
 .tsw i{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--card);margin-left:-5px;box-shadow:0 0 0 1px var(--line)}
 .tsw i:first-child{margin-left:0}
-.hidrow .tt{color:var(--hint)}
+.hidrow{padding:7px 14px;gap:8px;color:var(--hint)}
+.hidrow .i{width:16px;height:16px;flex:none}
+.hidrow .tt{flex:1;font-size:13px;color:var(--hint)}
 .sbar{display:flex;gap:8px;align-items:stretch;margin-bottom:10px}
 .sbar .searchbox{flex:1;margin-bottom:0}
 .aibar{display:flex;gap:8px;margin-bottom:10px}
@@ -2025,7 +2027,7 @@ function viewAcc() {
     const hk = own === null ? type : own + '_' + type;
     const open = ui.showHidden[hk] || ro;
     h += `<div class="day">${label}</div><div class="card">${list.map(row).join('')}`;
-    if (hid.length) h += `<div class="row hidrow" onclick="App.toggleHidden('${hk}')"><div class="ic">${icon('eyeoff', 20)}</div><div class="mid"><div class="tt">${HID[type]}</div><div class="sub">${hid.length} · не входят в «Всего денег»</div></div><span class="hint">${icon(open ? 'up' : 'down', 18)}</span></div>
+    if (hid.length) h += `<div class="row hidrow" onclick="App.toggleHidden('${hk}')">${icon('eyeoff', 16)}<span class="tt">${HID[type]} · ${hid.length}</span>${icon(open ? 'up' : 'down', 16)}</div>
       ${open ? hid.map(row).join('') : ''}`;
     h += '</div>';
   }
