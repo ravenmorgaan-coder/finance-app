@@ -169,6 +169,15 @@ label textarea{resize:vertical}
 .whorow:last-of-type{border-bottom:0}
 .whoname{display:flex;flex-direction:column;gap:2px;min-width:0}
 .whosum{text-align:right;font-weight:600}
+.ownhead{display:flex;align-items:center;gap:8px;margin:18px 4px 2px}
+.ownhead .ic{width:26px;height:26px;flex:none}
+.ic.pk{color:#e9829f;background:#e9829f22}
+.spaceseg button{display:flex;align-items:center;justify-content:center;gap:6px}
+.spaceseg button .i{width:16px;height:16px}
+.spaceseg button.on.sh{background:#e9829f;color:#fff}
+.ownhead b{font-size:16px}
+.ownhead .hint{margin-left:auto;font-weight:600;color:var(--text)}
+.ownsep{height:2px}
 .sbreak{grid-column:1/-1;background:var(--soft);border-radius:10px;padding:8px 10px;margin-top:4px}
 .sbl{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--hint);padding:2px 0 2px 10px}
 .sbl.st{color:var(--text);font-weight:600;padding-left:0;margin-top:4px}
@@ -941,7 +950,7 @@ async function delPartner() {
 const myShare = t => t.who === 'me' ? 1 : (!t.who || t.who === 'both') ? 1 / (partners().length + 1) : 0;
 const whoMode = d => isShared() ? (d.type === 'income' ? 'income' : 'shared') : 'personal';
 function pickWho() {
-  const mode = whoMode(draft), person = `<div class="ic">${icon('baby', 20)}</div>`;
+  const mode = whoMode(draft), person = `<div class="ic pk">${icon('baby', 20)}</div>`;
   let items;
   if (mode === 'shared') items = [{v:'both', label:whoLabel('both'), ic:`<div class="ic" style="color:#f08aa8;background:#f08aa822">${icon('heart', 20)}</div>`}, {v:'me', label:'Моя', ic:person}]
     .concat(partners().map(p => ({v:p.id, label:esc(p.name), ic:person})));
@@ -951,8 +960,8 @@ function pickWho() {
   openPicker(mode === 'income' ? 'Чей взнос' : 'Чья трата', items, draft.who, v => { if (v === '__add') { editPartner(null, 'who'); return; } draft.who = v; showSheet(); });
 }
 function pickOwner() {
-  const items = [{v:'pool', label:'Общие деньги', ic:`<div class="ic" style="color:#f08aa8;background:#f08aa822">${icon('heart', 20)}</div>`}, {v:'me', label:'Мои деньги', ic:`<div class="ic">${icon('baby', 20)}</div>`}]
-    .concat(partners().map(p => ({v:p.id, label:'Деньги ' + esc(p.name), ic:`<div class="ic">${icon('baby', 20)}</div>`})));
+  const items = [{v:'pool', label:'Общие деньги', ic:`<div class="ic" style="color:#f08aa8;background:#f08aa822">${icon('heart', 20)}</div>`}, {v:'me', label:'Мои деньги', ic:`<div class="ic pk">${icon('baby', 20)}</div>`}]
+    .concat(partners().map(p => ({v:p.id, label:'Деньги ' + esc(p.name), ic:`<div class="ic pk">${icon('baby', 20)}</div>`})));
   openPicker('Чьи деньги', items, draft.owner || 'pool', v => { draft.owner = v; showSheet(); });
 }
 
@@ -979,7 +988,8 @@ function injectThru() {
   D.accounts = D.accounts.filter(a => !tids.has(a.id)).concat(thru);   // всегда свежие объекты из «Моих»
 }
 // Чьи деньги на счете общего бюджета: общие (pool), мои (me) или партнера. Сквозные — всегда мои.
-const ownerOf = a => !a ? 'pool' : isThru(a) ? 'me' : (a.owner || 'pool');
+// Явно указанный владелец важнее: например, валютная карта из «Моих», отмеченная как «Деньги Димы»
+const ownerOf = a => !a ? 'pool' : (a.owner || (isThru(a) ? 'me' : 'pool'));
 const ownerName = o => o === 'pool' ? 'Общие деньги' : o === 'me' ? 'Мои деньги' : 'Деньги ' + ((partners().find(p => p.id === o) || {}).name || 'партнера');
 // Операции для подсчета остатков: текущий бюджет + операции второго бюджета по сквозным картам
 function balTx() {
@@ -1140,21 +1150,28 @@ const balanceOn = (hist, initial, date) => { let v = +initial || 0; for (const h
 // Дата, к которой относится операция в аналитике: возврат с привязкой — к дате покупки
 const effDate = t => { if (t.type === 'refund' && t.ref) { const o = txById(t.ref); if (o) return o.date; } return t.date; };
 const analyze = inPeriod => analyzeBy(d => inPeriod(d.slice(0,7)));
-function analyzeBy(inRange) {
+// sp — какой бюджет считать (по умолчанию текущий), who — в общем бюджете: 'all' или чьи траты
+function analyzeBy(inRange, sp = ui.space, who) {
   const exp = {}, inc = {}; let refunds = 0;
+  const sh = sp === 'sh', txs = spaceOf(sp).tx, byId = new Map(txs.map(t => [t.id, t]));
+  const txById = id => byId.get(id);
   // В «Моих» не считаем: взнос в общий бюджет (это перевод, а не трата) и старые траты партнера, оплаченные мной
-  const skip = t => !isShared() && ((t.link && t.linkTo) || (t.who && t.who !== 'me' && (t.type === 'expense' || t.type === 'refund')));
-  for (const t of D.tx) {
+  const skip = t => !sh && ((t.link && t.linkTo) || (t.who && t.who !== 'me' && (t.type === 'expense' || t.type === 'refund')));
+  // Общий бюджет «по человеку»: его траты целиком + его доля общих; доходы (взносы) — только его
+  const wh = sh ? (who || ui.anWho || 'all') : 'all', ppl = new Set(['me', ...partners().map(p => p.id)]), n = ppl.size;
+  const wExp = who => wh === 'all' ? 1 : who === wh ? 1 : (!who || who === 'both' || !ppl.has(who)) ? 1 / n : 0;
+  const wInc = t => wh === 'all' ? 1 : ((t.who || 'me') === wh ? 1 : 0);
+  for (const t of txs) {
     if (skip(t)) continue;
-    if (t.type === 'expense' && inRange(t.date)) { const k = t.cat || '_none'; exp[k] = (exp[k] || 0) + rubOf(t); }
-    else if (t.type === 'income' && inRange(t.date)) { const k = t.cat || '_none'; inc[k] = (inc[k] || 0) + rubOf(t); }
+    if (t.type === 'expense' && inRange(t.date)) { const k = t.cat || '_none', w = wExp(t.who); if (w) exp[k] = (exp[k] || 0) + rubOf(t) * w; }
+    else if (t.type === 'income' && inRange(t.date)) { const k = t.cat || '_none', w = wInc(t); if (w) inc[k] = (inc[k] || 0) + rubOf(t) * w; }
     else if (t.type === 'refund' && inRange(effDate(t))) {
       const o = t.ref && txById(t.ref); const k = t.cat || (o && o.cat) || '_none';
-      if (isIncRefund(t)) inc[k] = (inc[k] || 0) - rubOf(t);   // возврат дохода уменьшает доход
-      else { exp[k] = (exp[k] || 0) - rubOf(t); refunds += rubOf(t); }
+      if (isIncRefund(t)) { const w = wInc(o || t); if (w) inc[k] = (inc[k] || 0) - rubOf(t) * w; }   // возврат дохода уменьшает доход
+      else { const w = wExp(t.who || (o && o.who)); if (w) { exp[k] = (exp[k] || 0) - rubOf(t) * w; refunds += rubOf(t) * w; } }
     }
   }
-  if (!isShared()) for (const t of shareTx(inRange)) { const k = t.k; exp[k] = (exp[k] || 0) + t.v; if (t.v < 0) refunds -= t.v; }
+  if (!sh) for (const t of shareTx(inRange)) { const k = t.k; exp[k] = (exp[k] || 0) + t.v; if (t.v < 0) refunds -= t.v; }
   const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
   return {exp, inc, totalExp:sum(exp), totalInc:sum(inc), refunds};
 }
@@ -1371,7 +1388,13 @@ function viewAn() {
   const total = ui.anType === 'expense' ? a.totalExp : a.totalInc;
   let h = seg('anPeriod', [['month','Месяц'],['year','Год']]) +
     monthNav('App.anShift(-1)', 'App.anShift(1)', periodLabel()) + summary(a) +
-    seg('anType', [['expense','Расходы по категориям'],['income','Доходы по категориям']]) + '<div class="card">';
+    seg('anType', [['expense','Расходы по категориям'],['income','Доходы по категориям']]);
+  if (isShared() && partners().length) {   // чьи траты смотреть: все вместе или конкретного человека
+    const wh = ui.anWho || 'all';
+    h += `<div class="chips">${[['all', 'Все вместе'], ['me', 'Я'], ...partners().map(p => [p.id, p.name])].map(([k, l]) => `<button class="chip ${wh === k ? 'on' : ''}" onclick="App.set('anWho','${k}')">${esc(l)}</button>`).join('')}</div>`;
+    if (wh !== 'all') h += `<div class="hint pad" style="margin-top:-4px">${ui.anType === 'expense' ? `${wh === 'me' ? 'Ваши траты' : 'Траты: ' + esc(whoName(wh))} — личные целиком + ${partners().length > 1 ? 'доля' : 'половина'} общих` : `${wh === 'me' ? 'Ваши взносы' : 'Взносы: ' + esc(whoName(wh))}`}</div>`;
+  }
+  h += '<div class="card">';
   if (!groups.length) h += '<div class="empty">Нет операций за этот период</div>';
   groups.forEach((g, i) => {
     const pct = total > 0 ? g.total / total * 100 : 0;
@@ -1391,7 +1414,11 @@ function viewAn() {
   h += donut(groups, ui.anType);
   if (isShared() && ui.anType === 'expense') h += whoBlock() + settleBlock();
   h += compareBlock(a);
-  if (ui.anType === 'expense' && isM) h += limitsBlock(a);
+  if (ui.anType === 'expense' && isM) {
+    const inM = d => d.slice(0,7) === ui.anMonth;
+    // общие лимиты сравниваем со всеми тратами общего бюджета, личные — с вашими личными тратами (как в «Моих»)
+    h += limitsBlock(!isShared() ? a : ui.limSp === 'me' ? analyzeBy(inM, 'me') : analyzeBy(inM, 'sh', 'all'));
+  }
   if (!isShared()) h += savingsBlock(a);
   h += wealthBlock();
   return h;
@@ -1525,7 +1552,8 @@ function compareBlock(cur) {
 /* Лимиты хранятся по месяцам: {id:'limits', months:{'2026-11':{total, items:{катId: сумма}}}}.
    Если у месяца своих лимитов нет — берутся из ближайшего прошлого месяца (как стартовые),
    а при первой правке месяц получает свою копию: остальные месяцы не меняются. */
-const LIMID = () => isShared() ? 'sh_limits' : 'limits';   // у общего бюджета свои лимиты
+// У общего бюджета свои лимиты; в общем бюджете можно переключиться и на свои личные (ui.limSp = 'me')
+const LIMID = () => isShared() && ui.limSp !== 'me' ? 'sh_limits' : 'limits';
 const limitsRec = () => (D.settings || []).find(x => x.id === LIMID()) || {id:LIMID(), months:{}};
 function limitsFor(m) {
   const rec = limitsRec(), months = rec.months || {};
@@ -1558,6 +1586,8 @@ function limitsBlock(a) {
     .sort((x, y) => y.spent / y.lim - x.spent / x.lim);
   const colOf = pct => pct > 100 ? 'var(--red)' : pct >= 80 ? '#ffd166' : 'var(--green)';
   let h = `<h3>Лимиты на ${monthName(m)}</h3>`;
+  if (isShared()) h += `<div class="chips" style="margin-top:-2px">${[['sh', 'Общие лимиты'], ['me', 'Мои лимиты']].map(([k, l]) => `<button class="chip ${(ui.limSp === 'me' ? 'me' : 'sh') === k ? 'on' : ''}" onclick="App.set('limSp','${k}')">${l}</button>`).join('')}</div>`
+    + `<div class="hint pad" style="margin-top:-4px">${ui.limSp === 'me' ? 'Ваши личные лимиты — те же, что в «Моих»: личные траты + ваша доля общих.' : 'Лимиты общего бюджета — по всем общим тратам.'}</div>`;
   if (!L.own && L.from && (total || list.length)) h += `<div class="hint" style="margin:-4px 4px 8px">Перенесены с ${MONTHS_GEN[+L.from.slice(5) - 1]} — измените, если в этом месяце разбивка другая. Другие месяцы при этом не изменятся.</div>`;
   if (total) {
     const pct = a.totalExp / total * 100, rest = total - a.totalExp;
@@ -1874,7 +1904,7 @@ function viewAcc() {
     <button class="mv" ${i === n - 1 ? 'disabled' : ''} onclick="App.moveAcc('${a.id}',1)" aria-label="Ниже">${icon('down', 18)}</button></div>`;
   const row = (a, i, list) => {
     const c = a.cur || 'RUB', r = Rates.get(date, c);
-    return `<div class="row" ${ro ? '' : `onclick="App.accView('${a.id}')"`}><div class="ic" style="color:${accColor(a)};background:${accColor(a)}22">${icon(ACC_ICON[a.type] || 'card', 20)}</div><div class="mid"><div class="tt">${esc(a.name)}</div>${(() => { const n = nextInterest(a); const parts = [c !== 'RUB' ? CURS[c].n + ' · сквозная' : '', isShared() && !isThru(a) && ownerOf(a) !== 'pool' ? ownerName(ownerOf(a)) : '', n && bigInterest(n, c) ? `<span style="color:var(--green)">${dayMonth(n.date)}: ≈ ${money(n.amount, '+', c)}</span>` : ''].filter(Boolean); return parts.length ? `<div class="sub">${parts.join(' · ')}</div>` : ''; })()}</div><div class="amt ${b[a.id] < 0 ? 'neg' : ''}">${signed(b[a.id], c)}${c !== 'RUB' && r ? `<div class="rub">≈ ${signed(b[a.id] * r)}</div>` : ''}</div>${mvs(a, i, list.length)}</div>`;
+    return `<div class="row" ${ro ? '' : `onclick="App.accView('${a.id}')"`}><div class="ic" style="color:${accColor(a)};background:${accColor(a)}22">${icon(ACC_ICON[a.type] || 'card', 20)}</div><div class="mid"><div class="tt">${esc(a.name)}</div>${(() => { const n = nextInterest(a); const parts = [c !== 'RUB' ? CURS[c].n + (!isShared() || isThru(a) ? ' · сквозная' : '') : '', isShared() && !isThru(a) && ownerOf(a) !== 'pool' ? ownerName(ownerOf(a)) : '', n && bigInterest(n, c) ? `<span style="color:var(--green)">${dayMonth(n.date)}: ≈ ${money(n.amount, '+', c)}</span>` : ''].filter(Boolean); return parts.length ? `<div class="sub">${parts.join(' · ')}</div>` : ''; })()}</div><div class="amt ${b[a.id] < 0 ? 'neg' : ''}">${signed(b[a.id], c)}${c !== 'RUB' && r ? `<div class="rub">≈ ${signed(b[a.id] * r)}</div>` : ''}</div>${mvs(a, i, list.length)}</div>`;
   };
   let h = `<div class="datebar"><span class="hint">Остатки на</span>${dateField(date, 'App.accDate(this.value)')}${!isToday ? `<button class="mini" onclick="App.accDate('')">Сегодня</button>` : ''}
     <button class="mv tall ${ro ? 'on' : ''}" onclick="App.toggleAccReorder()" aria-label="Изменить порядок">${icon('sort', 20)}</button></div>
@@ -1894,21 +1924,34 @@ function viewAcc() {
   // Каждая группа: видимые счета, а внизу группы — свернутая строка «Скрытые …» этого же типа
   const HID = {card:'Скрытые карты', account:'Скрытые счета', deposit:'Скрытые вклады', cash:'Скрытые наличные'};
   if (typeof ui.showHidden !== 'object' || !ui.showHidden) ui.showHidden = {};
+  // В общем бюджете счета разбиты по людям: общие деньги, мои, деньги партнера — отдельными блоками
+  const owners = isShared() ? [['pool', 'Общие деньги'], ['me', 'Мои'], ...partners().map(p => [p.id, p.name])] : [[null, '']];
+  for (const [own, ownLabel] of owners) {
+  const mineOf = a => own === null || ownerOf(a) === own || (own === 'pool' && !['me', ...partners().map(p => p.id)].includes(ownerOf(a)));
+  const oAct = act.filter(mineOf), oArch = arch.filter(mineOf);
+  if (own !== null) {
+    if (!oAct.length && !oArch.length) continue;
+    const sum = oAct.reduce((s, a) => s + b[a.id] * (Rates.get(date, a.cur || 'RUB') || 0), 0);
+    h += `<div class="ownhead"><span class="ic pk">${icon(own === 'pool' ? 'heart' : 'baby', 16)}</span><b>${esc(ownLabel)}</b><span class="hint">${missing ? '' : signed(sum)}</span></div>`;
+  }
   for (const [type, label] of Object.entries(ACC_TYPES)) {
-    const list = act.filter(a => a.type === type), hid = arch.filter(a => a.type === type);
+    const list = oAct.filter(a => a.type === type), hid = oArch.filter(a => a.type === type);
     if (!list.length && !hid.length) continue;
-    const open = ui.showHidden[type] || ro;
+    const hk = own === null ? type : own + '_' + type;
+    const open = ui.showHidden[hk] || ro;
     h += `<div class="day">${label}</div><div class="card">${list.map(row).join('')}`;
-    if (hid.length) h += `<div class="row hidrow" onclick="App.toggleHidden('${type}')"><div class="ic">${icon('eyeoff', 20)}</div><div class="mid"><div class="tt">${HID[type]}</div><div class="sub">${hid.length} · не входят в «Всего денег»</div></div><span class="hint">${icon(open ? 'up' : 'down', 18)}</span></div>
+    if (hid.length) h += `<div class="row hidrow" onclick="App.toggleHidden('${hk}')"><div class="ic">${icon('eyeoff', 20)}</div><div class="mid"><div class="tt">${HID[type]}</div><div class="sub">${hid.length} · не входят в «Всего денег»</div></div><span class="hint">${icon(open ? 'up' : 'down', 18)}</span></div>
       ${open ? hid.map(row).join('') : ''}`;
     h += '</div>';
+  }
+  if (own !== null) h += `<div class="ownsep"></div>`;
   }
   h += `<div class="hint" style="margin:-4px 4px 0">${ro ? '' : 'Нажмите на счет, чтобы увидеть остаток по дням.'}</div>
     <button class="btn" onclick="App.editAcc()">+ Добавить карту, счет или вклад</button>`;
   if (isShared()) {   // в общем бюджете вместо служебных разделов — участники
     h += `<div class="day">Участники</div><div class="card">
-      <div class="row"><div class="ic">${icon('baby', 20)}</div><div class="mid"><div class="tt">Я</div></div></div>
-      ${partners().map(p => `<div class="row" onclick="App.editPartner('${p.id}')"><div class="ic">${icon('baby', 20)}</div><div class="mid"><div class="tt">${esc(p.name)}</div></div><span class="hint">${icon('right', 18)}</span></div>`).join('')}
+      <div class="row"><div class="ic pk">${icon('baby', 20)}</div><div class="mid"><div class="tt">Я</div></div></div>
+      ${partners().map(p => `<div class="row" onclick="App.editPartner('${p.id}')"><div class="ic pk">${icon('baby', 20)}</div><div class="mid"><div class="tt">${esc(p.name)}</div></div><span class="hint">${icon('right', 18)}</span></div>`).join('')}
       <div class="row link" onclick="App.editPartner()">+ Добавить участника</div></div>
       <div class="hint" style="margin:-4px 4px 0">Общая трата делится поровну между всеми участниками.</div>`;
     return h;
@@ -2424,8 +2467,12 @@ function recalc() {
 function txForm() {
   const d = draft, isT = d.type === 'transfer', isR = d.type === 'refund';
   const sym = c => CURS[c].s;
-  let h = sheetHead(d.id ? 'Редактирование' : 'Новая операция') +
-    `<div class="seg">${Object.entries(TYPES).map(([k, l]) => `<button class="${d.type === k ? 'on t-' + k : ''}" onclick="App.dtype('${k}')">${l}</button>`).join('')}</div>`;
+  let h = sheetHead(d.id ? 'Редактирование' : 'Новая операция');
+  // В какой бюджет записать: можно перенести операцию из «Моих» в общий и обратно
+  const canMove = !d.link && !d.auto;
+  if (canMove) h += `<div class="seg spaceseg"><button class="${!isShared() ? 'on' : ''}" onclick="App.dspace('me')">${icon('baby', 16)} Мои</button><button class="${isShared() ? 'on sh' : ''}" onclick="App.dspace('sh')">${icon('heart', 16)} Общий бюджет</button></div>`
+    + (d.moveFrom && d.moveFrom !== ui.space ? `<div class="hint pad" style="margin-top:-4px">Операция переедет ${isShared() ? 'из «Моих» в общий бюджет' : 'из общего бюджета в «Мои»'} после сохранения.</div>` : '');
+  h += `<div class="seg">${Object.entries(TYPES).map(([k, l]) => `<button class="${d.type === k ? 'on t-' + k : ''}" onclick="App.dtype('${k}')">${l}</button>`).join('')}</div>`;
   if (isT) {
     h += `<label>Сумма перевода, ${sym(accCur(d.acc))}<input id="f_amount" class="amount" inputmode="decimal" placeholder="0" value="${esc(d.amount)}" oninput="App.amt(this.value)"></label>`;
   } else {
@@ -2461,9 +2508,9 @@ function txForm() {
         <div class="hint pad" id="rateHint">${rateHint()}</div>`;
     }
   } else {
-    if (!isShared() && d.type === 'expense' && d.who && d.who !== 'me' && d.who !== 'both') h += `<label>Чья трата${selField(`<div class="ic">${icon('baby', 18)}</div><span class="grow">${!d.who || d.who === 'me' || d.who === 'both' ? 'Моя' : esc(whoName(d.who)) + ' — оплачиваю я'}</span>`, 'App.pickWho()')}</label>`;
-    if (isShared() && d.type === 'income' && ownerOf(accById(d.acc)) === 'pool') h += `<label>Чей взнос${selField(`<div class="ic">${icon('baby', 18)}</div><span class="grow">${!d.who || d.who === 'me' || d.who === 'both' ? 'Мой взнос' : 'Взнос: ' + esc(whoName(d.who))}</span>`, 'App.pickWho()')}</label>`;
-    if (isShared() && (d.type === 'expense' || d.type === 'refund')) h += `<label>Чья трата${selField(`<div class="ic" style="${!d.who || d.who === 'both' ? 'color:#f08aa8;background:#f08aa822' : ''}">${icon(!d.who || d.who === 'both' ? 'heart' : 'baby', 18)}</div><span class="grow">${esc(whoLabel(d.who))}</span>`, 'App.pickWho()')}</label>
+    if (!isShared() && d.type === 'expense' && d.who && d.who !== 'me' && d.who !== 'both') h += `<label>Чья трата${selField(`<div class="ic pk">${icon('baby', 18)}</div><span class="grow">${!d.who || d.who === 'me' || d.who === 'both' ? 'Моя' : esc(whoName(d.who)) + ' — оплачиваю я'}</span>`, 'App.pickWho()')}</label>`;
+    if (isShared() && d.type === 'income' && ownerOf(accById(d.acc)) === 'pool') h += `<label>Чей взнос${selField(`<div class="ic pk">${icon('baby', 18)}</div><span class="grow">${!d.who || d.who === 'me' || d.who === 'both' ? 'Мой взнос' : 'Взнос: ' + esc(whoName(d.who))}</span>`, 'App.pickWho()')}</label>`;
+    if (isShared() && (d.type === 'expense' || d.type === 'refund')) h += `<label>Чья трата${selField(`<div class="ic pk">${icon(!d.who || d.who === 'both' ? 'heart' : 'baby', 18)}</div><span class="grow">${esc(whoLabel(d.who))}</span>`, 'App.pickWho()')}</label>
       <div class="hint pad">${d.type === 'refund' ? 'Возврат уменьшит траты того, чья была покупка' : d.who === 'me' ? 'В ваших личных расходах учтется вся сумма' : !d.who || d.who === 'both' ? 'В ваших личных расходах учтется ' + (partners().length > 1 ? `ваша доля — 1/${partners().length + 1}` : 'половина') : 'В ваши личные расходы не попадет'}</div>`;
     h += `<label>Категория${selField(catInner(d.cat), 'App.pickCat()')}</label>
       <label>${d.type === 'expense' || (isR && d.rk === 'income') ? 'Счет списания' : 'Счет зачисления'}${selField(accInner(d.acc), "App.pickAcc('acc')")}</label>`;
@@ -2471,7 +2518,7 @@ function txForm() {
   h += `<label>Название<input placeholder="${isT ? 'Например: пополнение вклада' : isR ? 'Например: возврат билетов' : 'Например: билеты в Казань'}" value="${esc(d.title)}" oninput="App.d('title',this.value)"></label>
     <label>Заметка<textarea rows="2" placeholder="Необязательно" oninput="App.d('note',this.value)">${esc(d.note)}</textarea></label>
     <button class="btn" onclick="App.saveTx()">Сохранить</button>
-    ${d.id ? `<button class="btn danger" onclick="App.delTx()">Удалить операцию</button>` : ''}`;
+    ${d.id && !(d.moveFrom && d.moveFrom !== ui.space) ? `<button class="btn danger" onclick="App.delTx()">Удалить операцию</button>` : ''}`;
   return h;
 }
 // Изменение поля, от которого зависит вид формы или курс
@@ -2525,6 +2572,20 @@ function saveToShared(d, amount) {
   ui.lastAcc = d.acc;
   haptic('success'); toast('Переведено в общий бюджет'); back(); render();
 }
+/* Переключатель «Мои / Общий бюджет» в форме: приложение переходит в выбранный бюджет, черновик сохраняется.
+   Для существующей операции запоминаем, откуда она, — при сохранении она удалится оттуда и запишется сюда. */
+function dspace(to) {
+  if (to === ui.space || !draft) return;
+  const d = draft;
+  if (d.id && !d.moveFrom) { const t = txById(d.id); if (t) { d.moveFrom = ui.space; d.moveMonth = t.date.slice(0,7); } }
+  if (d.moveFrom === to) { delete d.moveFrom; delete d.moveMonth; }   // вернули обратно — переносить не нужно
+  switchSpace(to);
+  const ok = id => D.accounts.some(a => a.id === id && !a.archived);
+  if (!ok(d.acc)) { d.acc = defaultAcc() || ''; if (!d.curTouched) d.cur = accCur(d.acc); d.rubManual = false; d.accManual = false; }
+  if (d.type === 'transfer' && d.to && !ok(d.to)) d.to = '';
+  d.who = to === 'sh' ? (!d.who || d.who === 'me' ? 'both' : d.who) : 'me';
+  showSheet(); prepRates();
+}
 function saveTx() {
   const d = draft, amount = parseAmount(d.amount);
   if (!(amount > 0)) return toast('Введите сумму больше нуля');
@@ -2576,6 +2637,10 @@ function saveTx() {
   ui.lastAcc = t.acc;
   if (!d.id && ui.tab === 'ops' && !ui.search) ui.month = t.date.slice(0,7);
   syncTx([t], oldM && oldM !== t.date.slice(0,7) ? [[t.id, oldM]] : []); haptic('success'); toast('Сохранено');
+  if (d.moveFrom && d.moveFrom !== ui.space) {   // перенос между бюджетами: убираем операцию из прежнего бюджета
+    syncTxTo(d.moveFrom, [], [[t.id, d.moveMonth]]);
+    toast(isShared() ? 'Перенесено в общий бюджет' : 'Перенесено в «Мои»');
+  }
   back(); render();
 }
 async function delTx() {
@@ -2774,7 +2839,7 @@ async function doRestore() {
 window.App = {
   fab() { if (ui.tab === 'notes') editNote(null); else newTx(); },
   editNote, saveNote, delNote, noteSearch,
-  newTx, editTx, openOther, saveNow, aiGo, saveAiUrl,
+  newTx, editTx, openOther, dspace, saveNow, aiGo, saveAiUrl,
   settleToggle(id) { ui.settleOpen = ui.settleOpen === id ? null : id; render(); }, dlgAns, openCal, calPick,
   calMove(k) { cal.view = shiftMonth(cal.view, k); showSheet(); }, saveTx, delTx, dtype, pickRef, df, accView,
   moveCat, moveTx, moveAcc, pick,
