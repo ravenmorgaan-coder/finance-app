@@ -239,6 +239,7 @@ label textarea{resize:vertical}
 .amtrow label:last-child{width:120px;flex:none}
 .datebar{display:flex;gap:8px;align-items:center;margin-bottom:12px}
 .datebar .datefield{flex:1;margin-top:0}
+.datebar .mv{flex:none}
 /* Поле даты: показываем ДД.ММ.ГГГГ сами, а прозрачный системный input сверху открывает календарь */
 .datefield{position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;margin-top:4px;padding:10px 12px;font-size:16px;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:10px;cursor:pointer}
 .panel .datefield{background:var(--card2)}
@@ -856,7 +857,32 @@ function seed() {
 const catById = id => D.cats.find(c => c.id === id);
 const accById = id => D.accounts.find(a => a.id === id);
 const txById = id => D.tx.find(t => t.id === id);
-const accName = id => { const a = accById(id); return a ? a.name : '—'; };
+const accName = id => { if (!id) return ''; const a = accById(id); return a ? a.name : '—'; };
+/* ===== Секретные счета =====
+   Видны только после второго пин-кода (secOpen). До этого экраны берут данные через vAccs() и vTx():
+   секретных счетов и операций по ним там нет, а перевод между обычным и секретным счетом — просто «Перевод».
+   Сохранение в облако работает с полными D.accounts и D.tx. */
+let secOpen = false;
+const sec2On = () => !!((D.settings || []).find(x => x.id === 'pin2') || {}).hash;
+const secHidden = () => sec2On() && !secOpen;
+const secIds = () => new Set(secHidden() ? D.accounts.filter(a => a.secret).map(a => a.id) : []);
+const vAccs = () => secHidden() ? D.accounts.filter(a => !a.secret) : D.accounts;
+function vTx() {
+  const S = secIds(); if (!S.size) return D.tx;
+  const out = [];
+  for (const t of D.tx) {
+    const h1 = S.has(t.acc);
+    if (t.type !== 'transfer') { if (!h1) out.push(t); continue; }
+    const h2 = S.has(t.to);
+    if (!h1 && !h2) { out.push(t); continue; }
+    if (h1 && h2) continue;
+    const m = {id:t.id, type:'transfer', date:t.date, title:'Перевод', amount:h1 ? (t.amount2 ?? t.amount) : t.amount, acc:h1 ? '' : t.acc, to:h1 ? t.to : '', masked:true};
+    const c = accCur(h1 ? t.to : t.acc); if (c !== 'RUB') m.cur = c;
+    if (t.pos != null) m.pos = t.pos;
+    out.push(m);
+  }
+  return out;
+}
 const topOf = c => c && c.parent ? (catById(c.parent) || c) : c;
 const catPath = id => { const c = catById(id); if (!c) return ''; const p = c.parent && catById(c.parent); return p ? `${p.name} › ${c.name}` : c.name; };
 const hashColor = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) | 0; return COLORS[Math.abs(h) % COLORS.length]; };
@@ -1126,7 +1152,7 @@ const analyze = inPeriod => analyzeBy(d => inPeriod(d.slice(0,7)));
 function analyzeBy(inRange) {
   const exp = {}, inc = {}, byId = new Map(D.tx.map(t => [t.id, t])); let refunds = 0;
   const add = (o, k, v) => { o[k] = (o[k] || 0) + v; };
-  for (const t of D.tx) {
+  for (const t of vTx()) {
     if (t.type === 'expense' && inRange(t.date)) add(exp, t.cat || '_none', rubOf(t));
     else if (t.type === 'income' && inRange(t.date)) add(inc, t.cat || '_none', rubOf(t));
     else if (t.type === 'refund') {
@@ -1220,7 +1246,7 @@ function viewMenu() {
   `;
   if (p === 'pin') return menuHead('Пин-код') + `<div class="card pad">
     <div class="hint">${pinOn() ? 'Страница «Счета» открывается по пин-коду. Если свернуть приложение — код не спросит, если закрыть — спросит снова.' : 'Пин-код не установлен: «Счета» открываются без него.'}</div>
-    ${pinOn() ? `<button class="btn sec" onclick="App.pinChange()">Сменить пин-код</button><button class="btn danger" onclick="App.pinOff()">Отключить пин-код</button>`
+    ${pinOn() ? `<button class="btn sec" onclick="App.pinChange()">Сменить пин-код</button><button class="btn danger" onclick="App.pinOff()">Отключить пин-код</button>${sec2Block()}`
       : `<button class="btn sec" onclick="App.pinChange()">Установить пин-код</button>`}
   </div>`;
   return notesCard()
@@ -1292,7 +1318,7 @@ function txRow(t, mv) {
   let ico, title, sub, amt, small = '', cls = '', extra = '';
   if (t.type === 'transfer') {
     ico = `<div class="ic">${icon('transfer', 20)}</div>`; title = t.title || 'Перевод между счетами';
-    sub = `${esc(accName(t.acc))} → ${esc(accName(t.to))}`; amt = money(t.amount, '', cur);
+    sub = t.masked ? esc(accName(t.acc || t.to)) : `${esc(accName(t.acc))} → ${esc(accName(t.to))}`; amt = money(t.amount, '', cur);
     if (t.amount2 != null && accCur(t.to) !== cur) small = '→ ' + money(t.amount2, '', accCur(t.to));
   } else {
     ico = t.type === 'refund' ? `<div class="ic" style="color:var(--orange)">${icon('refund', 20)}</div>` : catBadge(c);
@@ -1309,7 +1335,7 @@ function txRow(t, mv) {
     if (t.accAmt != null && aCur !== 'RUB' && aCur !== cur) small = money(t.accAmt, sg, aCur) + (small ? ' · ' + small : '');
   }
   if (t.type === 'expense' || t.type === 'income') { const r = refundedSum(t.id); if (r > 0) extra = `<div class="tag or"><span>вернули ${money(r, '', cur)} · итого ${money(t.amount - r, '', cur)}</span></div>`; }
-  if (t.type === 'refund') { const o = t.ref && txById(t.ref); extra = `<div class="tag or"><span>${o ? `за ${shortDate(o.date)} · ${money(o.amount, '', curOf(o))} · ${esc(o.title || catPath(o.cat) || 'операция')}` : (isIncRefund(t) ? 'возврат дохода' : 'возврат')}</span></div>`; }
+  if (t.type === 'refund') { const o0 = t.ref && txById(t.ref), o = o0 && !secIds().has(o0.acc) ? o0 : null; extra = `<div class="tag or"><span>${o ? `за ${shortDate(o.date)} · ${money(o.amount, '', curOf(o))} · ${esc(o.title || catPath(o.cat) || 'операция')}` : (isIncRefund(t) ? 'возврат дохода' : 'возврат')}</span></div>`; }
   if (t.auto === 'int') extra += `<div class="tag">начислено автоматически</div>`;
   // Заметки в общем списке не показываем — они видны, когда открываешь операцию
   return `<div class="row" ${mv ? '' : `onclick="App.editTx('${t.id}')"`}>${ico}<div class="mid"><div class="tt">${esc(title)}</div><div class="sub">${sub}</div>${extra}</div><div class="amt ${cls}">${amt}${small ? `<div class="rub">${small}</div>` : ''}</div>${mv || ''}</div>`;
@@ -1330,8 +1356,8 @@ function groupByDay(list, reorder, spentOf) {   // spentOf(дата) — что 
 const opsVisible = t => (ui.filter === 'all' || t.type === ui.filter) && byOpsAcc(t);
 function moveTx(id, dir) {
   const t = txById(id); if (!t) return;
-  const vis = D.tx.filter(x => x.date === t.date && opsVisible(x)).sort(sortTx);
-  const nb = vis[vis.indexOf(t) + dir]; if (!nb) return;
+  const vis = vTx().filter(x => x.date === t.date && opsVisible(x)).sort(sortTx);
+  const v = vis[vis.findIndex(x => x.id === id) + dir], nb = v && txById(v.id); if (!nb) return;
   const full = D.tx.filter(x => x.date === t.date).sort(sortTx);
   const i = full.indexOf(t), j = full.indexOf(nb);
   [full[i], full[j]] = [full[j], full[i]];
@@ -1355,7 +1381,7 @@ function viewOps() {
 }
 /* Фильтр операций по счету: траты, доходы, возвраты и переводы (и со счета, и на счет).
    Если счет удален — фильтр не действует. */
-const opsAcc = () => ui.accFilter && D.accounts.some(a => a.id === ui.accFilter) ? ui.accFilter : null;
+const opsAcc = () => ui.accFilter && vAccs().some(a => a.id === ui.accFilter) ? ui.accFilter : null;
 const byOpsAcc = t => { const id = opsAcc(); return !id || t.acc === id || (t.type === 'transfer' && t.to === id); };
 function accFilterBar() {
   const a = accById(opsAcc());
@@ -1363,7 +1389,7 @@ function accFilterBar() {
 }
 function pickOpsAcc() {
   const items = [{v:'', label:'Все счета', ic:`<div class="ic">${icon('card', 20)}</div>`}].concat(
-    accSorted(D.accounts.filter(a => !a.archived)).concat(accSorted(D.accounts.filter(a => a.archived)))
+    accSorted(vAccs().filter(a => !a.archived)).concat(accSorted(vAccs().filter(a => a.archived)))
       .map(a => ({v:a.id, label:esc(a.name), sub:`${ACC_TYPE_ONE[a.type]} · ${CURS[a.cur || 'RUB'].s}${a.archived ? ' · скрытый' : ''}`, ic:accIc(a)})));
   openPicker('Операции по счету', items, opsAcc() || '', v => { ui.accFilter = v || null; render(); });
 }
@@ -1398,7 +1424,7 @@ function renderOpsList() {
   const q = ui.search.trim().toLowerCase();
   const match = txMatcher(q);
   const reorder = ui.reorder && !q;
-  const list = D.tx.filter(t =>
+  const list = vTx().filter(t =>
     (match ? match(t) : t.date.slice(0,7) === ui.month) &&
     opsVisible(t)).sort(sortTx);
   $('#opsList').innerHTML = (q ? `<div class="hint pad">Поиск по всем месяцам: ${list.length}</div>` : '') +
@@ -1447,7 +1473,7 @@ function viewAn() {
 function settleData() {
   const per = periodFn(), sum = {both:0};
   partners().forEach(p => { sum[p.id] = 0; });
-  for (const t of D.tx) {
+  for (const t of vTx()) {
     if (t.type !== 'expense' && (t.type !== 'refund' || isIncRefund(t))) continue;
     const w = whoOf(t); if (!(w in sum) || !per(effMonth(t))) continue;
     sum[w] += t.type === 'expense' ? rubOf(t) : -rubOf(t);
@@ -1472,7 +1498,7 @@ function settleBlock() {
 function settleTx(w) {
   openSheet(() => {
     const per = periodFn();
-    const list = D.tx.filter(t => (t.type === 'expense' || (t.type === 'refund' && !isIncRefund(t))) && whoOf(t) === w && per(effMonth(t))).sort(sortTx);
+    const list = vTx().filter(t => (t.type === 'expense' || (t.type === 'refund' && !isIncRefund(t))) && whoOf(t) === w && per(effMonth(t))).sort(sortTx);
     return sheetHead(w === 'both' ? 'Общие траты' : `Траты «${esc(whoName(w))}»`) + `<div class="hint pad">${periodLabel()} · всего ${signed(r2(settleData()[w] || 0))}</div>`
       + (list.length ? groupByDay(list) : '<div class="empty">Таких трат нет</div>');
   });
@@ -1630,7 +1656,7 @@ function periodBounds() {
   return {prevEnd:`${+y - 1}-12-31`, end:y === today.slice(0,4) ? today : `${y}-12-31`};
 }
 function savingsBlock(a) {
-  const accs = D.accounts.filter(isSavings);
+  const accs = vAccs().filter(isSavings);
   let h = `<h3>Сумма сбережений</h3><div class="card pad">`;
   if (!accs.length) return h + `<div class="hint">Нет накопительных счетов. Вклады учитываются сами, а у счета включите галочку «Накопления» в его настройках.</div></div>`;
   const {prevEnd, end} = periodBounds();
@@ -1665,11 +1691,11 @@ function savingsBlock(a) {
 function wealthBlock() {
   if (locked()) return `<h3>Динамика всех денег</h3><div class="card pad"><div class="hint">Скрыто пин-кодом.</div>
     <button class="btn sec" onclick="App.set('tab','acc')">${icon('lock', 16).replace('class="i"', 'class="i" style="display:inline;vertical-align:-3px"')} Ввести пин-код</button></div>`;
-  const today = todayStr(), first = D.tx.reduce((m, t) => t.date < m ? t.date : m, today).slice(0,7);
+  const today = todayStr(), first = vTx().reduce((m, t) => t.date < m ? t.date : m, today).slice(0,7);
   const end = ui.anPeriod === 'month' ? ui.anMonth : (ui.anMonth.slice(0,4) === today.slice(0,4) ? today.slice(0,7) : ui.anMonth.slice(0,4) + '-12');
   const months = []; for (let i = 11; i >= 0; i--) { const m = shiftMonth(end, -i); if (m >= first && m <= today.slice(0,7)) months.push(m); }
   if (!months.length) return '';
-  const vis = D.accounts.filter(a => !a.archived);
+  const vis = vAccs().filter(a => !a.archived);
   const vals = months.map(m => {
     const last = new Date(+m.slice(0,4), +m.slice(5), 0).getDate(), d = m === today.slice(0,7) ? today : `${m}-${pad(last)}`;
     const b = balances(d);
@@ -1743,7 +1769,7 @@ const accOrd = a => a.order ?? (1e6 + D.accounts.indexOf(a));
 const accSorted = list => list.slice().sort((a, b) => (Object.keys(ACC_TYPES).indexOf(a.type) - Object.keys(ACC_TYPES).indexOf(b.type)) || (accOrd(a) - accOrd(b)));  // по группам, внутри — ваш порядок
 function moveAcc(id, dir) {
   const a = accById(id); if (!a) return;
-  const sibs = accSorted(D.accounts.filter(x => x.type === a.type && !!x.archived === !!a.archived));
+  const sibs = accSorted(vAccs().filter(x => x.type === a.type && !!x.archived === !!a.archived));
   const i = sibs.indexOf(a), j = i + dir;
   if (j < 0 || j >= sibs.length) return;
   [sibs[i], sibs[j]] = [sibs[j], sibs[i]];
@@ -1768,10 +1794,15 @@ async function pinHash(p) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('fin-pin-v1:' + p));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
-const pin = {entry:'', mode:'unlock', first:'', err:''};   // mode: unlock | set1 | set2
+const pin = {entry:'', mode:'unlock', first:'', err:'', sec:false};   // sec — задаем второй код
+// mode: unlock | set1 | set2
+// Второй код: пока он задан и не введен, здесь ничего о нем не сказано
+const sec2Block = () => secHidden() ? '' : `<h3>Второй пин-код</h3>` + (sec2On()
+  ? `<button class="btn sec" onclick="App.pinChange(true)">Сменить второй код</button><button class="btn danger" onclick="App.sec2Off()">Отключить второй код</button>`
+  : `<div class="hint" style="margin:0 4px">Открывает «Счета» вместе с секретными. По обычному коду их не видно.</div><button class="btn sec" onclick="App.pinChange(true)">Задать второй код</button>`);
 function viewPin() {
-  const titles = {unlock:'Введите пин-код', set1:pinOn() ? 'Новый пин-код' : 'Придумайте пин-код', set2:'Повторите пин-код'};
-  const sub = pin.err || (pin.mode === 'unlock' ? (ui.tab === 'menu' ? 'Раздел защищен пин-кодом' : 'Страница «Счета» защищена') : 'Он будет нужен, чтобы открыть «Счета» и данные');
+  const titles = {unlock:'Введите пин-код', set1:pin.sec ? 'Второй пин-код' : pinOn() ? 'Новый пин-код' : 'Придумайте пин-код', set2:'Повторите пин-код'};
+  const sub = pin.err || (pin.mode === 'unlock' ? (ui.tab === 'menu' ? 'Раздел защищен пин-кодом' : 'Страница «Счета» защищена') : pin.sec ? 'Он откроет «Счета» вместе с секретными' : 'Он будет нужен, чтобы открыть «Счета» и данные');
   const keys = ['1','2','3','4','5','6','7','8','9', pin.mode === 'unlock' ? '' : 'skip', '0', 'del'];
   return `<div class="pin"><div class="lock">${icon('lock', 26)}</div><h2>${titles[pin.mode]}</h2>
     <div class="hint" style="${pin.err ? 'color:var(--red)' : ''}">${sub}</div>
@@ -1788,24 +1819,36 @@ async function pinKey(k) {
   if (pin.entry.length < 4) return;
   const code = pin.entry;
   if (pin.mode === 'unlock') {
-    if (await pinHash(code) === pinRec().hash) { pinOk = true; pin.entry = ''; haptic('success'); }
+    const h = await pinHash(code), full = sec2On() && h === D.settings.find(x => x.id === 'pin2').hash;
+    if (full || h === pinRec().hash) { pinOk = true; secOpen = full; pin.entry = ''; haptic('success'); }
     else { pin.entry = ''; pin.err = 'Неверный пин-код'; haptic('error'); }
   } else if (pin.mode === 'set1') { pin.first = code; pin.entry = ''; pin.mode = 'set2'; }
   else {
-    if (code === pin.first) {
-      const rec = {id:'pin', hash:await pinHash(code)};
-      D.settings = (D.settings || []).filter(x => x.id !== 'pin').concat(rec);
+    const h = await pinHash(code), other = (D.settings || []).find(x => x.id === (pin.sec ? 'pin' : 'pin2'));
+    if (code === pin.first && other && other.hash === h && (pin.sec || secOpen)) {
+      pin.mode = 'set1'; pin.entry = ''; pin.first = ''; pin.err = 'Коды должны отличаться'; haptic('error');
+    } else if (code === pin.first) {
+      const key = pin.sec ? 'pin2' : 'pin', rec = {id:key, hash:h};
+      D.settings = (D.settings || []).filter(x => x.id !== key).concat(rec);
       syncColl('settings', [rec]);
-      pinOk = true; ui.pinSetup = false; pin.mode = 'unlock'; pin.entry = ''; pin.first = '';
+      if (pin.sec) secOpen = true;
+      pin.sec = false; pinOk = true; ui.pinSetup = false; pin.mode = 'unlock'; pin.entry = ''; pin.first = '';
       haptic('success'); toast('Пин-код установлен');
     } else { pin.mode = 'set1'; pin.entry = ''; pin.first = ''; pin.err = 'Коды не совпали, попробуйте еще раз'; haptic('error'); }
   }
   setTimeout(render, pin.err ? 0 : 120);
 }
-function pinCancel() { ui.pinSetup = false; ui.pinLater = true; pin.mode = 'unlock'; pin.entry = ''; pin.first = ''; pin.err = ''; render(); }
-function pinChange() { ui.pinSetup = true; pin.mode = 'set1'; pin.entry = ''; pin.first = ''; pin.err = ''; render(); window.scrollTo(0, 0); }
+function pinCancel() { pin.sec = false; ui.pinSetup = false; ui.pinLater = true; pin.mode = 'unlock'; pin.entry = ''; pin.first = ''; pin.err = ''; render(); }
+// Закрыть «Счета» на пин-код; заодно прячет секретные счета
+function lockNow() { pinOk = false; secOpen = false; ui.accReorder = false; pin.mode = 'unlock'; pin.entry = ''; pin.err = ''; stack.length = 0; showSheet(); render(); window.scrollTo(0, 0); }
+async function sec2Off() {
+  if (!await ask('Отключить второй пин-код? Секретные счета снова будут видны как обычные.')) return;
+  D.settings = (D.settings || []).filter(x => x.id !== 'pin2');
+  syncColl('settings', [], ['pin2']); secOpen = false; toast('Второй пин-код отключен'); render();
+}
+function pinChange(sec) { pin.sec = !!sec; ui.pinSetup = true; pin.mode = 'set1'; pin.entry = ''; pin.first = ''; pin.err = ''; render(); window.scrollTo(0, 0); }
 async function pinOff() {
-  if (!await ask('Отключить пин-код? «Счета» будут открываться без него.')) return;
+  if (!await ask('Отключить пин-код? «Счета» будут открываться без него.' + (secOpen ? ' Секретные счета останутся спрятаны: чтобы открыть их вторым кодом, понадобится снова включить обычный.' : ''))) return;
   D.settings = (D.settings || []).filter(x => x.id !== 'pin');
   syncColl('settings', [], ['pin']); ui.pinLater = true; toast('Пин-код отключен'); render();
 }
@@ -1839,7 +1882,7 @@ function usageBlock() {
   return `<div class="day">${Store.cloud ? 'Облако Telegram' : 'Хранилище (тестовый режим)'}</div><div class="card pad">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><b style="font-size:17px">Занято ${pct < 1 ? pct.toFixed(1) : Math.round(pct)}%</b><span class="hint">${u.keys} из ${u.limit} записей</span></div>
     <div class="bar" style="height:8px;margin-top:8px"><i style="width:${Math.min(100, pct)}%;background:${col}"></i></div>
-    <div class="hint" style="margin-top:8px">${NF.format(Math.round(u.bytes / 1024))} КБ данных · ${(() => { const n = D.tx.length; return n + ' ' + plural(n, 'операция', 'операции', 'операций'); })()}${u.monthsLeft != null ? `. При нынешнем темпе места хватит примерно на ${fmtLeft(u.monthsLeft)}` : ''}.</div></div>`;
+    <div class="hint" style="margin-top:8px">${NF.format(Math.round(u.bytes / 1024))} КБ данных · ${(() => { const n = vTx().length; return n + ' ' + plural(n, 'операция', 'операции', 'операций'); })()}${u.monthsLeft != null ? `. При нынешнем темпе места хватит примерно на ${fmtLeft(u.monthsLeft)}` : ''}.</div></div>`;
 }
 
 /* Потрачено за день: расходы этого дня (переводы между своими счетами не считаются).
@@ -1852,7 +1895,7 @@ function daySpent(date, accId, inRub) {
   for (const t of D.tx) if (t.type === 'refund' && t.ref && !isIncRefund(t)) refs.set(t.ref, (refs.get(t.ref) || []).concat(t));
   // какая часть покупки еще не возвращена (0…1)
   const left = t => { let k = 1; for (const x of refs.get(t.id) || []) k -= curOf(x) === curOf(t) ? x.amount / t.amount : rubOf(x) / rubOf(t); return Math.max(0, Math.min(1, k || 0)); };
-  for (const t of D.tx) if (t.type === 'expense' && t.date === date && (!accId || t.acc === accId)) sum += (accId && !inRub ? accAmtOf(t) : rubOf(t)) * left(t);
+  for (const t of vTx()) if (t.type === 'expense' && t.date === date && (!accId || t.acc === accId)) sum += (accId && !inRub ? accAmtOf(t) : rubOf(t)) * left(t);
   return r2(sum);
 }
 const spentLine = (v, cur, label) => `<div class="spent"><span>${label}</span><b style="color:${v > 0 ? 'var(--red)' : 'var(--hint)'}">${v > 0 ? money(v, '−', cur) : '0 ' + CURS[cur || 'RUB'].s}</b></div>`;
@@ -1864,7 +1907,7 @@ function viewAcc() {
   const date = ui.accDate, isToday = date >= todayStr();
   const b = balances(date);
   // act — видимые (участвуют в «Всего денег» и кольце), arch — скрытые (не участвуют, но работают как обычно)
-  const act = accSorted(D.accounts.filter(a => !a.archived)), arch = accSorted(D.accounts.filter(a => a.archived));
+  const act = accSorted(vAccs().filter(a => !a.archived)), arch = accSorted(vAccs().filter(a => a.archived));
   const ro = ui.accReorder;
   let missing = false;
   const total = act.reduce((s, a) => { const r = Rates.get(date, a.cur || 'RUB'); if (!r) { missing = true; return s; } return s + b[a.id] * r; }, 0);
@@ -1875,10 +1918,10 @@ function viewAcc() {
     <button class="mv" ${i === n - 1 ? 'disabled' : ''} onclick="App.moveAcc('${a.id}',1)" aria-label="Ниже">${icon('down', 18)}</button></div>`;
   const row = (a, i, list) => {
     const c = a.cur || 'RUB', r = Rates.get(date, c);
-    return `<div class="row" ${ro ? '' : `onclick="App.accView('${a.id}')"`}><div class="ic" style="color:${accColor(a)};background:${accColor(a)}22">${icon(ACC_ICON[a.type] || 'card', 20)}</div><div class="mid"><div class="tt">${esc(a.name)}</div>${(() => { const n = nextInterest(a); const parts = [c !== 'RUB' ? CURS[c].n : '', n && bigInterest(n, c) ? `<span style="color:var(--green)">${dayMonth(n.date)}: ≈ ${money(n.amount, '+', c)}</span>` : ''].filter(Boolean); return parts.length ? `<div class="sub">${parts.join(' · ')}</div>` : ''; })()}</div><div class="amt ${b[a.id] < 0 ? 'neg' : ''}">${signed(b[a.id], c)}${c !== 'RUB' && r ? `<div class="rub">≈ ${signed(b[a.id] * r)}</div>` : ''}</div>${mvs(a, i, list.length)}</div>`;
+    return `<div class="row" ${ro ? '' : `onclick="App.accView('${a.id}')"`}><div class="ic" style="color:${accColor(a)};background:${accColor(a)}22">${icon(ACC_ICON[a.type] || 'card', 20)}</div><div class="mid"><div class="tt">${esc(a.name)}</div>${(() => { const n = nextInterest(a); const parts = [a.secret && sec2On() ? 'Секретный' : '', c !== 'RUB' ? CURS[c].n : '', n && bigInterest(n, c) ? `<span style="color:var(--green)">${dayMonth(n.date)}: ≈ ${money(n.amount, '+', c)}</span>` : ''].filter(Boolean); return parts.length ? `<div class="sub">${parts.join(' · ')}</div>` : ''; })()}</div><div class="amt ${b[a.id] < 0 ? 'neg' : ''}">${signed(b[a.id], c)}${c !== 'RUB' && r ? `<div class="rub">≈ ${signed(b[a.id] * r)}</div>` : ''}</div>${mvs(a, i, list.length)}</div>`;
   };
-  let h = `<div class="datebar"><span class="hint">Остатки на</span>${dateField(date, 'App.accDate(this.value)')}${!isToday ? `<button class="mini" onclick="App.accDate('')">Сегодня</button>` : ''}
-    <button class="mv tall ${ro ? 'on' : ''}" onclick="App.toggleAccReorder()" aria-label="Изменить порядок">${icon('sort', 20)}</button></div>
+  let h = `<div class="datebar">${dateField(date, 'App.accDate(this.value)')}${!isToday ? `<button class="mini" onclick="App.accDate('')">Сегодня</button>` : ''}
+    <button class="mv tall ${ro ? 'on' : ''}" onclick="App.toggleAccReorder()" aria-label="Изменить порядок">${icon('sort', 20)}</button>${pinOn() ? `<button class="mv tall" onclick="App.lockNow()" aria-label="Заблокировать">${icon('lock', 20)}</button>` : ''}</div>
     <div class="card big"><span class="hint">${isToday ? 'Всего денег сейчас' : 'Всего денег на конец дня ' + dayLabel(date)}</span><b>${missing ? '…' : signed(total)}</b>${hasFx ? `<div class="hint">Валюта пересчитана в рубли по курсу ЦБ${isToday ? '' : ' на эту дату'}</div>` : ''}
       ${spentLine(daySpent(date), 'RUB', isToday ? 'Потрачено сегодня' : 'Потрачено ' + dayMonth(date))}</div>`;
   if (!missing) {
@@ -2008,7 +2051,7 @@ async function generateInterest() {
         D.tx.push(t); puts.push(t);                                 // сразу в список — следующий месяц считается с капитализацией
       }
     }
-    if (puts.length) { syncTx(puts); render(); toast(puts.length === 1 ? 'Начислены проценты' : `Начислены проценты: ${puts.length}`); }
+    if (puts.length) { syncTx(puts); render(); const S = secIds(), n = puts.filter(t => !S.has(t.acc)).length; if (n) toast(n === 1 ? 'Начислены проценты' : `Начислены проценты: ${n}`); }
   } finally { genBusy = false; }
 }
 
@@ -2030,7 +2073,7 @@ function accView(id) {
     const shown = hist.filter(x => x.date <= date).reverse().slice(0, 120);
     if (!shown.length) h += `<div class="empty">До этой даты операций по счету нет</div>`;
     for (const day of shown) {
-      const list = D.tx.filter(t => t.date === day.date && (t.acc === id || t.to === id)).sort(sortTx);
+      const list = vTx().filter(t => t.date === day.date && (t.acc === id || t.to === id)).sort(sortTx);
       const sp = daySpent(day.date, id);
       h += `<div class="day oneline">${dayShort(day.date)} · остаток <b style="color:var(--text)">${signed(day.end, c)}</b>${sp > 0 ? ` · потрачено <b style="color:var(--red)">${money(sp, '', c)}</b>` : ''}</div><div class="card">${list.map(t => txRow(t)).join('')}</div>`;
     }
@@ -2089,7 +2132,7 @@ function suggestions() {
   const today = todayStr(), T = new Date(today + 'T12:00:00'), wd = T.getDay();
   const from = (() => { const d = new Date(T); d.setDate(d.getDate() - 90); return dateStr(d); })();
   const groups = new Map();
-  for (const t of D.tx) {
+  for (const t of vTx()) {
     if (t.type !== 'expense' || t.auto || t.date < from || t.date > today || !accById(t.acc)) continue;
     const key = [noYo((t.title || '').trim().toLowerCase()), t.cat || '', t.acc, curOf(t), t.who || ''].join('|');
     const dt = new Date(t.date + 'T12:00:00'), age = (T - dt) / 864e5;
@@ -2222,7 +2265,7 @@ function pick(i) { const p = _pick; if (!p) return; const v = p.items[i].v; back
 
 function pickAcc(field) {
   const b = balances(), sel = draft[field];
-  const list = accSorted(D.accounts.filter(a => !a.archived)).concat(accSorted(D.accounts.filter(a => a.archived)));  // скрытые — в конце
+  const list = accSorted(vAccs().filter(a => !a.archived)).concat(accSorted(vAccs().filter(a => a.archived)));  // скрытые — в конце
   const items = list.map(a => ({v:a.id, label:esc(a.name), sub:`${ACC_TYPE_ONE[a.type]}${a.archived ? ' · скрытый' : ''}${locked() ? '' : ' · ' + signed(b[a.id] || 0, a.cur || 'RUB')}`, ic:accIc(a)}));
   openPicker(field === 'to' ? 'Куда' : 'Счет', items, sel, v => df(field, v));
 }
@@ -2239,7 +2282,7 @@ let refQ = '';
 function refListHtml() {
   const kind = draft.rk === 'income' ? 'income' : 'expense';
   const match = txMatcher(refQ), words = match ? [1] : [];
-  const list = D.tx.filter(t => t.type === kind && (!match || match(t))).sort(sortTx);
+  const list = vTx().filter(t => t.type === kind && (!match || match(t))).sort(sortTx);
   const sel = draft.ref;
   let h = '<div class="card">';
   if (!words.length) h += `<div class="row prow ${!sel ? 'on' : ''}" onclick="App.pickRefId('')"><div class="ic">${icon('none', 20)}</div><div class="mid"><div class="tt">Не привязывать</div></div>${!sel ? `<span class="chk">${icon('check', 20)}</span>` : ''}</div>`;
@@ -2292,11 +2335,12 @@ function saveAiUrl() {
   toast(url ? 'Адрес сохранен — строка ИИ-ввода появилась на «Операциях»' : 'ИИ-ввод выключен');
 }
 function aiPayload(text) {
-  const accs = D.accounts.filter(a => !a.archived);
+  const accs = vAccs().filter(a => !a.archived && !a.secret);   // секретные счета ИИ не отправляем никогда
   const cats = D.cats.map(c => ({id:c.id, path:catPath(c.id), type:c.type}));
   // Подсказка ИИ: как вы раньше называли траты (последние разные названия → категория)
   const seen = new Set(), history = [];
-  for (const t of [...D.tx].sort(sortTx)) {
+  for (const t of [...vTx()].sort(sortTx)) {
+    if ((accById(t.acc) || {}).secret) continue;
     if (!t.title || !t.cat || (t.type !== 'expense' && t.type !== 'income')) continue;
     const k = noYo(t.title).toLowerCase(); if (seen.has(k)) continue;
     seen.add(k); history.push({title:t.title, cat:catPath(t.cat)});
@@ -2333,9 +2377,9 @@ async function aiGo() {
   } finally { aiBusy = false; const b = $('#aiBar'); b && b.classList.remove('busy'); }
 }
 function defaultAcc() {
-  const last = ui.lastAcc && D.accounts.find(a => a.id === ui.lastAcc);
+  const last = ui.lastAcc && vAccs().find(a => a.id === ui.lastAcc);
   if (last && !last.archived) return last.id;
-  return (D.accounts.find(a => !a.archived) || {}).id;
+  return (vAccs().find(a => !a.archived) || {}).id;
 }
 function newTx() {
   const acc = defaultAcc();
@@ -2347,6 +2391,8 @@ function newTx() {
 }
 function editTx(id) {
   const t = txById(id); if (!t) return;
+  const mt = vTx().find(x => x.id === id); if (!mt) return;
+  if (mt.masked) return openSheet(() => sheetHead('Перевод') + `<div class="card big"><span class="hint">${dayLabel(mt.date)}</span><b>${money(mt.amount, mt.acc ? '−' : '+', curOf(mt))}</b><div class="hint">${esc(accName(mt.acc || mt.to))}</div></div>`);
   draft = {...t, rk:t.rk || 'expense', who:t.who || 'me', amount:String(t.amount), cur:curOf(t), curTouched:true,
     rub:t.rub != null ? String(t.rub) : '', rubManual:t.rub != null,
     accAmt:t.accAmt != null ? String(t.accAmt) : '', accManual:t.accAmt != null && accCur(t.acc) !== 'RUB',
@@ -2423,7 +2469,7 @@ function txForm() {
   }
   if (!isT && formCurs().length) h += `<div class="hint pad" id="rateHint">${rateHint()}</div>`;
   if (isR) {
-    const inc = d.rk === 'income', o = d.ref && txById(d.ref);
+    const inc = d.rk === 'income', o0 = d.ref && txById(d.ref), o = o0 && !secIds().has(o0.acc) ? o0 : null;
     h += `<label>Что возвращаем<div class="seg" style="margin:4px 0 0">
       <button class="${!inc ? 'on' : ''}" onclick="App.rk('expense')">Мне вернули (расход)</button>
       <button class="${inc ? 'on' : ''}" onclick="App.rk('income')">Я вернула (доход)</button></div></label>`;
@@ -2548,7 +2594,7 @@ async function delTx() {
 /* ================= Счета ================= */
 function editAcc(id) {
   const a = id ? accById(id) : null;
-  draft = {id:a ? a.id : null, name:a ? a.name : '', type:a ? a.type : 'card', cur:a ? a.cur || 'RUB' : 'RUB', initial:a ? String(a.initial || 0) : '', archived:!!(a && a.archived), color:a ? accColor(a) : COLORS[D.accounts.length % COLORS.length],
+  draft = {id:a ? a.id : null, name:a ? a.name : '', type:a ? a.type : 'card', cur:a ? a.cur || 'RUB' : 'RUB', initial:a ? String(a.initial || 0) : '', archived:!!(a && a.archived), secret:!!(a && a.secret), color:a ? accColor(a) : COLORS[D.accounts.length % COLORS.length],
     savings:!!(a && a.savings), intOn:!!(a && a.int), intRate:a && a.int ? String(a.int.rate) : '', intOpen:a && a.int ? a.int.open : ''};
   openSheet(accForm);
 }
@@ -2568,6 +2614,7 @@ function accForm() {
       <div class="hint pad">Каждый месяц ${d.intOpen ? `<b>${+d.intOpen.slice(8,10)}-го числа</b>` : 'в число открытия'} приложение само добавит доход «Проценты: ${esc(d.name || 'счет')}». Сумма считается по остатку на каждый день: ставка ÷ 365, с учетом уже начисленных процентов. Начисления начнутся со следующей даты — прошлые месяцы не добавляются. Автоначисление можно поправить или удалить, как обычную операцию.</div>` : ''}
     ${d.type === 'account' ? `<label class="check" style="margin-top:14px"><input type="checkbox" ${d.savings ? 'checked' : ''} onchange="App.d('savings',this.checked)"> Накопления — учитывать в «Сумме сбережений»</label>` : ''}
     ${d.id ? `<label class="check"><input type="checkbox" ${d.archived ? 'checked' : ''} onchange="App.d('archived',this.checked)"> Скрыть</label>` : ''}
+    ${sec2On() && secOpen ? `<label class="check"><input type="checkbox" ${d.secret ? 'checked' : ''} onchange="App.d('secret',this.checked)"> Секретный</label>` : ''}
     <button class="btn" onclick="App.saveAcc()">Сохранить</button>
     ${d.id ? `<button class="btn danger" onclick="App.delAcc()">Удалить счет</button>` : ''}`;
 }
@@ -2582,6 +2629,7 @@ function saveAcc() {
   else if (!old || old.type !== a.type) a.order = D.accounts.filter(x => x.type === a.type && x.id !== a.id).reduce((m, x) => Math.max(m, accOrd(x)), -1) + 1;
   if (d.cur && d.cur !== 'RUB') a.cur = d.cur;
   if (d.archived) a.archived = true;
+  if (d.secret) a.secret = true;
   if (d.type === 'account' && d.savings) a.savings = true;
   if (d.intOn && hasInterest(a)) {
     const rate = parseAmount(d.intRate);
@@ -2659,7 +2707,7 @@ function catTx(id, tree) {
     const per = ui.histSel ? (m => m === ui.histSel) : periodFn();
     const ids = new Set(tree ? [id, ...childrenOf(id).map(c => c.id)] : [id]);
     const catOf = t => { const o = t.type === 'refund' && t.ref && txById(t.ref); return t.cat || (o && o.cat) || '_none'; };
-    const list = D.tx.filter(t => ui.anType === 'expense'
+    const list = vTx().filter(t => ui.anType === 'expense'
         ? ((t.type === 'expense' && per(t.date.slice(0,7))) || (t.type === 'refund' && !isIncRefund(t) && per(effMonth(t))))
         : ((t.type === 'income' && per(t.date.slice(0,7))) || (isIncRefund(t) && per(effMonth(t)))))
       .filter(t => ids.has(catOf(t))).sort(sortTx);
@@ -2679,7 +2727,7 @@ async function copy() {
 }
 function exportCSV() {
   const rows = [['Дата','Тип','Сумма','Валюта','Сумма в рублях','Счет','Счет получатель','Зачислено','Категория','Подкатегория','Название','Заметка','Возврат за','Чья трата']];
-  D.tx.slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(t => {
+  vTx().slice().sort((a, b) => a.date.localeCompare(b.date)).forEach(t => {
     const c = catById(t.cat), p = c && c.parent ? catById(c.parent) : null, o = t.ref && txById(t.ref);
     const num = v => v == null ? '' : String(v).replace('.', ',');
     const neg = t.type === 'expense' || isIncRefund(t);
@@ -2689,7 +2737,11 @@ function exportCSV() {
   showText('Операции (CSV)', csv, 'Скопируйте и вставьте в Google Таблицы или Excel, либо сохраните в файл с расширением .csv.');
 }
 function backup() {
-  showText('Резервная копия', JSON.stringify({app:'fin', v:2, date:todayStr(), accounts:D.accounts, cats:D.cats, tx:D.tx, shared:OldSh, partners:partners(), notes:D.notes, usdrub:usdFixed() ? 1 : 0}),
+  // Без второго кода секретные счета в копию не попадают (p:1), а при восстановлении такой копии остаются нетронутыми
+  const S = secIds(), part = S.size > 0;
+  const tx = !part ? D.tx : D.tx.filter(t => !S.has(t.acc) || (t.type === 'transfer' && !S.has(t.to)))
+    .map(t => { if (t.type !== 'transfer' || !(S.has(t.acc) || S.has(t.to))) return t; const n = {...t}; delete n.title; delete n.note; return n; });
+  showText('Резервная копия', JSON.stringify({app:'fin', v:2, ...(part ? {p:1} : {}), date:todayStr(), accounts:vAccs(), cats:D.cats, tx, shared:OldSh, partners:partners(), notes:D.notes, usdrub:usdFixed() ? 1 : 0}),
     'Скопируйте этот текст и сохраните его, например в «Избранном» Telegram. Из копии можно восстановить все данные.');
 }
 function restore() {
@@ -2700,6 +2752,15 @@ async function doRestore() {
   try { data = JSON.parse($('#restoreArea').value); } catch (e) { return toast('Текст не похож на резервную копию'); }
   if (!data || !Array.isArray(data.accounts) || !Array.isArray(data.cats) || !Array.isArray(data.tx)) return toast('В копии нет нужных данных');
   if (!await ask(`Заменить данные? В копии: ${data.accounts.length} счетов, ${data.cats.length} категорий, ${data.tx.length} операций.`)) return;
+  const secret = new Map(D.accounts.filter(a => a.secret).map(a => [a.id, a]));
+  if (secret.size) {
+    data.accounts.forEach(a => { if (secret.has(a.id)) a.secret = true; });   // копия могла быть сделана до того, как счет стал секретным
+    if (data.p) {
+      const have = new Set(data.accounts.map(a => a.id)), own = D.tx.filter(t => secret.has(t.acc) || secret.has(t.to)), ids = new Set(own.map(t => t.id));
+      data.accounts = data.accounts.concat([...secret.values()].filter(a => !have.has(a.id)));
+      data.tx = data.tx.filter(t => !ids.has(t.id)).concat(own);
+    }
+  }
   Outbox.clear();      // старые незаписанные правки к восстановленной копии не относятся
   if (data.shared && Array.isArray(data.shared.tx)) {
     const shMonths = new Set([...OldSh.tx, ...data.shared.tx].map(t => t.date.slice(0,7)));
@@ -2735,7 +2796,7 @@ window.App = {
   toggleReorder() { ui.reorder = !ui.reorder; render(); },
   applyTheme, setTheme, editPartner, savePartner, delPartner,
   pdSet(k, v) { pd[k] = v; },
-  pinKey, pinCancel, pinChange, pinOff, editLimit, saveLimit, delLimit, editTotalLimit, saveTotalLimit,
+  pinKey, pinCancel, pinChange, pinOff, sec2Off, lockNow, editLimit, saveLimit, delLimit, editTotalLimit, saveTotalLimit,
   wsel(m) { ui.wealthSel = m; render(); },
   hsel(m) { ui.histSel = ui.histSel === m ? null : m; showSheet(); },
   useSuggestion, qa, qaToggle(v) { ui.qaOpen = v === undefined ? !ui.qaOpen : v; renderQA(); },
