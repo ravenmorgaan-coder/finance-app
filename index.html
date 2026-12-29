@@ -1220,6 +1220,7 @@ function notesCard() {
   </div>`;
 }
 function viewMenu() {
+  if (secHidden() && ui.menuPage === 'notes') ui.menuPage = null;   // заметки — только после второго пин-кода
   const p = ui.menuPage;
   if (p === 'notes') return menuHead('Заметки') + viewNotes();
   if (p === 'cats') return menuHead('Категории') + viewCats();
@@ -1249,7 +1250,7 @@ function viewMenu() {
     ${pinOn() ? `<button class="btn sec" onclick="App.pinChange()">Сменить пин-код</button><button class="btn danger" onclick="App.pinOff()">Отключить пин-код</button>${sec2Block()}`
       : `<button class="btn sec" onclick="App.pinChange()">Установить пин-код</button>`}
   </div>`;
-  return notesCard()
+  return (secHidden() ? '' : notesCard())
     + `<div class="card">${menuRow('cats', 'cats', 'Категории', 'Расходы и доходы, подкатегории, иконки')}${menuRow('themes', 'palette', 'Тема оформления', ({default:'Фиолетовая', asia:'Азия', garden:'Матча'})[themeSetting()] || 'Фиолетовая')}${menuRow('people', 'baby', 'С кем делю траты', partners().length ? esc(partners().map(x => x.name).join(', ')) : 'никто не добавлен')}</div>`
     + `<div class="card">${menuRow('data', 'shield', 'Данные и облако', `<span id="menuCloud">${menuCloudText()}</span>`)}${menuRow('ai', 'sparkle', 'ИИ-ввод', aiUrl() ? 'включен' : 'выключен')}${menuRow('pin', 'lock', 'Пин-код', pinOn() ? 'включен' : 'не установлен')}</div>`;
 }
@@ -1286,6 +1287,7 @@ function noteSearch(v) { ui.noteQ = v; const all = D.notes, words = noYo(v).toLo
   $('#notesList').innerHTML = notesList([...all].sort((a, b) => (b.upd || 0) - (a.upd || 0)).filter(n => words.every(w => noteHay(n).includes(w))), all.length); }
 let noteId = null;
 function editNote(id) {
+  if (secHidden()) return;
   noteId = id || null;
   const n = id && D.notes.find(x => x.id === id), np = n ? noteParts(n) : {title:'', body:''};
   openSheet(() => sheetHead(n ? 'Заметка' : 'Новая заметка') +
@@ -1799,10 +1801,10 @@ const pin = {entry:'', mode:'unlock', first:'', err:'', sec:false};   // sec —
 // Второй код: пока он задан и не введен, здесь ничего о нем не сказано
 const sec2Block = () => secHidden() ? '' : `<h3>Второй пин-код</h3>` + (sec2On()
   ? `<button class="btn sec" onclick="App.pinChange(true)">Сменить второй код</button><button class="btn danger" onclick="App.sec2Off()">Отключить второй код</button>`
-  : `<div class="hint" style="margin:0 4px">Открывает «Счета» вместе с секретными. По обычному коду их не видно.</div><button class="btn sec" onclick="App.pinChange(true)">Задать второй код</button>`);
+  : `<div class="hint" style="margin:0 4px">Открывает «Счета» вместе с секретными, а в меню — «Заметки». По обычному коду их не видно.</div><button class="btn sec" onclick="App.pinChange(true)">Задать второй код</button>`);
 function viewPin() {
   const titles = {unlock:'Введите пин-код', set1:pin.sec ? 'Второй пин-код' : pinOn() ? 'Новый пин-код' : 'Придумайте пин-код', set2:'Повторите пин-код'};
-  const sub = pin.err || (pin.mode === 'unlock' ? (ui.tab === 'menu' ? 'Раздел защищен пин-кодом' : 'Страница «Счета» защищена') : pin.sec ? 'Он откроет «Счета» вместе с секретными' : 'Он будет нужен, чтобы открыть «Счета» и данные');
+  const sub = pin.err || (pin.mode === 'unlock' ? (ui.tab === 'menu' ? 'Раздел защищен пин-кодом' : 'Страница «Счета» защищена') : pin.sec ? 'Он откроет секретные счета и заметки' : 'Он будет нужен, чтобы открыть «Счета» и данные');
   const keys = ['1','2','3','4','5','6','7','8','9', pin.mode === 'unlock' ? '' : 'skip', '0', 'del'];
   return `<div class="pin"><div class="lock">${icon('lock', 26)}</div><h2>${titles[pin.mode]}</h2>
     <div class="hint" style="${pin.err ? 'color:var(--red)' : ''}">${sub}</div>
@@ -1840,15 +1842,15 @@ async function pinKey(k) {
 }
 function pinCancel() { pin.sec = false; ui.pinSetup = false; ui.pinLater = true; pin.mode = 'unlock'; pin.entry = ''; pin.first = ''; pin.err = ''; render(); }
 // Закрыть «Счета» на пин-код; заодно прячет секретные счета
-function lockNow() { pinOk = false; secOpen = false; ui.accReorder = false; pin.mode = 'unlock'; pin.entry = ''; pin.err = ''; stack.length = 0; showSheet(); render(); window.scrollTo(0, 0); }
+function lockNow() { pinOk = false; secOpen = false; if (secHidden() && ui.menuPage === 'notes') ui.menuPage = null; ui.noteQ = ''; ui.accReorder = false; pin.mode = 'unlock'; pin.entry = ''; pin.err = ''; stack.length = 0; showSheet(); render(); window.scrollTo(0, 0); }
 async function sec2Off() {
-  if (!await ask('Отключить второй пин-код? Секретные счета снова будут видны как обычные.')) return;
+  if (!await ask('Отключить второй пин-код? Секретные счета и заметки снова будут видны всем, кто откроет приложение.')) return;
   D.settings = (D.settings || []).filter(x => x.id !== 'pin2');
   syncColl('settings', [], ['pin2']); secOpen = false; toast('Второй пин-код отключен'); render();
 }
 function pinChange(sec) { pin.sec = !!sec; ui.pinSetup = true; pin.mode = 'set1'; pin.entry = ''; pin.first = ''; pin.err = ''; render(); window.scrollTo(0, 0); }
 async function pinOff() {
-  if (!await ask('Отключить пин-код? «Счета» будут открываться без него.' + (secOpen ? ' Секретные счета останутся спрятаны: чтобы открыть их вторым кодом, понадобится снова включить обычный.' : ''))) return;
+  if (!await ask('Отключить пин-код? «Счета» будут открываться без него.' + (secOpen ? ' Секретные счета и заметки останутся спрятаны: чтобы открыть их вторым кодом, понадобится снова включить обычный.' : ''))) return;
   D.settings = (D.settings || []).filter(x => x.id !== 'pin');
   syncColl('settings', [], ['pin']); ui.pinLater = true; toast('Пин-код отключен'); render();
 }
@@ -2692,8 +2694,9 @@ async function delCat() {
   const c = catById(draft.id); if (!c) return back();
   if (childrenOf(c.id).length) return toast('Сначала удалите или перенесите подкатегории');
   const used = D.tx.filter(t => t.cat === c.id);
+  const nVis = vTx().filter(t => t.cat === c.id).length;   // секретные операции тоже переносим, но в вопросе не считаем
   const target = c.parent ? `«${catById(c.parent).name}»` : '«Без категории»';
-  if (!await ask(`Удалить «${c.name}»?` + (used.length ? ` ${used.length} операц. перейдут в ${target}.` : ''))) return;
+  if (!await ask(`Удалить «${c.name}»?` + (nVis ? ` ${nVis} операц. перейдут в ${target}.` : ''))) return;
   used.forEach(t => { if (c.parent) t.cat = c.parent; else delete t.cat; });
   D.cats = D.cats.filter(x => x.id !== c.id);
   syncColl('cats', [], [c.id]); if (used.length) syncTx(used); back(); render();
@@ -2741,7 +2744,7 @@ function backup() {
   const S = secIds(), part = S.size > 0;
   const tx = !part ? D.tx : D.tx.filter(t => !S.has(t.acc) || (t.type === 'transfer' && !S.has(t.to)))
     .map(t => { if (t.type !== 'transfer' || !(S.has(t.acc) || S.has(t.to))) return t; const n = {...t}; delete n.title; delete n.note; return n; });
-  showText('Резервная копия', JSON.stringify({app:'fin', v:2, ...(part ? {p:1} : {}), date:todayStr(), accounts:vAccs(), cats:D.cats, tx, shared:OldSh, partners:partners(), notes:D.notes, usdrub:usdFixed() ? 1 : 0}),
+  showText('Резервная копия', JSON.stringify({app:'fin', v:2, ...(part ? {p:1} : {}), date:todayStr(), accounts:vAccs(), cats:D.cats, tx, shared:OldSh, partners:partners(), ...(secHidden() ? {} : {notes:D.notes}), usdrub:usdFixed() ? 1 : 0}),
     'Скопируйте этот текст и сохраните его, например в «Избранном» Telegram. Из копии можно восстановить все данные.');
 }
 function restore() {
@@ -2783,8 +2786,8 @@ async function doRestore() {
 /* ================= Связка с кнопками ================= */
 window.App = {
   fab() { if (ui.tab === 'menu') editNote(null); else newTx(); },
-  menu(p) { ui.menuPage = p || null; render(); window.scrollTo(0, 0); },
-  newNote() { ui.menuPage = 'notes'; render(); editNote(null); },
+  menu(p) { ui.menuPage = p === 'notes' && secHidden() ? null : p || null; render(); window.scrollTo(0, 0); },
+  newNote() { if (secHidden()) return; ui.menuPage = 'notes'; render(); editNote(null); },
   editNote, saveNote, delNote, noteSearch,
   newTx, editTx, saveNow, aiGo, saveAiUrl,
   settleTx, dlgAns, openCal, calPick,
