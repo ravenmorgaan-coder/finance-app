@@ -132,6 +132,13 @@ label textarea{resize:vertical}
 .chips::-webkit-scrollbar{display:none}
 .chip{border:0;background:var(--card);color:var(--text);padding:7px 12px;border-radius:999px;font:inherit;font-size:14px;white-space:nowrap;cursor:pointer}
 .chip.on{background:var(--accent);color:var(--accent-text)}
+.accfilter{display:flex;gap:6px;margin-bottom:6px}
+.accfilter .chip{display:inline-flex;align-items:center;gap:6px;min-width:0}
+.accfilter .chip span{overflow:hidden;text-overflow:ellipsis}
+.accfilter .chip .i{width:16px;height:16px;flex:none}
+.accfilter .clr{flex:none;padding:7px 9px}
+.accflow{display:flex;flex-wrap:wrap;gap:4px 16px;padding:6px 4px 2px;font-size:13.5px;color:var(--hint)}
+.accflow b{font-weight:600;white-space:nowrap}
 /* Поле-кнопка вместо системного списка */
 .selfield{display:flex;align-items:center;gap:10px;width:100%;margin-top:4px;min-height:46px;padding:7px 12px;font:inherit;font-size:16px;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:10px;text-align:left;cursor:pointer}
 .selfield:disabled{opacity:.55;cursor:default}
@@ -935,6 +942,7 @@ function switchSpace(to) {
     D.accounts.push(a); syncColl('accounts', [a]);
   }
   injectThru();
+  ui.accFilter = opsAcc();   // валютные карты есть в обоих бюджетах — их фильтр сохраняется, остальные сбрасываем
   try { IN_TG && TG.HapticFeedback.selectionChanged(); } catch (_) {}
   render(); window.scrollTo(0, 0);
 }
@@ -1411,7 +1419,7 @@ function groupByDay(list, reorder) {
   return html + (cur ? '</div>' : '');
 }
 // Сдвиг операции на одну позицию внутри своего дня
-const opsVisible = t => ui.filter === 'all' || t.type === ui.filter;
+const opsVisible = t => (ui.filter === 'all' || t.type === ui.filter) && byOpsAcc(t);
 function moveTx(id, dir) {
   // В списке дня есть и сквозные операции из второго бюджета (по валютным картам) — двигаем их вместе со своими
   const other = isShared() ? 'me' : 'sh', ids = new Set(thruAccs().map(a => a.id));
@@ -1440,7 +1448,30 @@ function viewOps() {
       <button class="mv tall ${ui.reorder ? 'on' : ''}" onclick="App.toggleReorder()" aria-label="Изменить порядок">${icon('sort', 20)}</button></div>
     ${aiUrl() ? `<div class="aibar" id="aiBar"><div class="searchbox">${icon('sparkle', 18)}<input id="aiIn" class="search" type="text" enterkeyhint="send" placeholder="Скажите или напишите трату" onkeydown="if(event.key==='Enter'){event.preventDefault();App.aiGo()}"></div><button class="mv tall" onclick="App.aiGo()" aria-label="Разобрать фразу">${icon('right', 20)}</button></div>` : ''}
     <div class="chips">${[['all','Все'],['expense','Расходы'],['income','Доходы'],['transfer','Переводы'],['refund','Возвраты']].map(([k, l]) => `<button class="chip ${ui.filter === k ? 'on' : ''}" onclick="App.set('filter','${k}')">${l}</button>`).join('')}</div>
+    ${accFilterBar()}
     <div id="opsList"></div>`;
+}
+/* Фильтр операций по счету: траты, доходы, возвраты и переводы (и со счета, и на счет).
+   Если счета нет в текущем бюджете (удален или другой бюджет) — фильтр не действует. */
+const opsAcc = () => ui.accFilter && D.accounts.some(a => a.id === ui.accFilter) ? ui.accFilter : null;
+const byOpsAcc = t => { const id = opsAcc(); return !id || t.acc === id || (t.type === 'transfer' && t.to === id); };
+function accFilterBar() {
+  const a = accById(opsAcc());
+  return `<div class="accfilter"><button class="chip ${a ? 'on' : ''}" onclick="App.pickOpsAcc()">${icon(a ? ACC_ICON[a.type] || 'card' : 'card', 16)}<span>${a ? esc(a.name) : 'Все счета'}</span>${icon('down', 16)}</button>${a ? `<button class="chip clr" onclick="App.set('accFilter',null)" aria-label="Показать все счета">${icon('x', 16)}</button>` : ''}</div>`;
+}
+function pickOpsAcc() {
+  const items = [{v:'', label:'Все счета', ic:`<div class="ic">${icon('card', 20)}</div>`}].concat(
+    accSorted(D.accounts.filter(a => !a.archived)).concat(accSorted(D.accounts.filter(a => a.archived)))
+      .map(a => ({v:a.id, label:esc(a.name), sub:`${ACC_TYPE_ONE[a.type]} · ${CURS[a.cur || 'RUB'].s}${a.archived ? ' · скрытый' : ''}`, ic:accIc(a)})));
+  openPicker('Операции по счету', items, opsAcc() || '', v => { ui.accFilter = v || null; render(); });
+}
+// Сколько пришло на выбранный счет и ушло с него по операциям из списка, в валюте счета (переводы тоже считаются)
+function accFlow(list) {
+  const id = opsAcc(); if (!id || !list.length) return '';
+  let inn = 0, out = 0;
+  for (const t of list) for (const [acc, v] of deltas(t)) if (acc === id) { if (v > 0) inn += v; else out -= v; }
+  const c = accCur(id);
+  return `<div class="accflow"><span>Пришло <b style="color:var(--green)">${inn ? money(r2(inn), '+', c) : money(0, '', c)}</b></span><span>Ушло <b style="color:var(--red)">${out ? money(r2(out), '−', c) : money(0, '', c)}</b></span></div>`;
 }
 /* Поиск операции: по словам из названия, заметки, категории и по сумме.
    «1 500», «1500», «1500,5» — числа ищутся по сумме (в валюте операции, в рублях, на счете зачисления). */
@@ -1465,10 +1496,11 @@ function renderOpsList() {
   const reorder = ui.reorder && !q;
   const list = D.tx.concat(crossTx()).filter(t =>
     (match ? match(t) : t.date.slice(0,7) === ui.month) &&
-    (ui.filter === 'all' || t.type === ui.filter)).sort(sortTx);
+    opsVisible(t)).sort(sortTx);
   $('#opsList').innerHTML = (q ? `<div class="hint pad">Поиск по всем месяцам: ${list.length}</div>` : '') +
     (reorder ? `<div class="hint pad" style="padding-top:4px">Стрелки меняют порядок операций внутри дня. Нажмите ${icon('sort', 14).replace('class="i"', 'class="i" style="display:inline;vertical-align:-2px"')} еще раз, чтобы закончить.</div>` : '') +
-    (list.length ? groupByDay(list, reorder) : `<div class="empty">${q ? 'Ничего не найдено' : 'В этом месяце операций нет.<br>Нажмите «+», чтобы добавить.'}</div>`);
+    accFlow(list) +
+    (list.length ? groupByDay(list, reorder) : `<div class="empty">${q ? 'Ничего не найдено' : opsAcc() ? 'По этому счету в этом месяце таких операций нет' : 'В этом месяце операций нет.<br>Нажмите «+», чтобы добавить.'}</div>`);
 }
 
 function viewAn() {
@@ -2915,6 +2947,7 @@ window.App = {
   moveCat, moveTx, moveAcc, pick,
   toggleHidden(type) { if (typeof ui.showHidden !== 'object' || !ui.showHidden) ui.showHidden = {}; ui.showHidden[type] = !ui.showHidden[type]; render(); },
   toggleAccReorder() { ui.accReorder = !ui.accReorder; render(); }, pickAcc, pickCur,
+  pickOpsAcc,
   toggleReorder() { ui.reorder = !ui.reorder; render(); },
   applyTheme, setTheme, pickWho, pickOwner, editPartner, savePartner, delPartner,
   pdSet(k, v) { pd[k] = v; },
