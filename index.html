@@ -137,6 +137,9 @@ label textarea{resize:vertical}
 .accfilter .chip span{overflow:hidden;text-overflow:ellipsis}
 .accfilter .chip .i{width:16px;height:16px;flex:none}
 .accfilter .clr{flex:none;padding:7px 9px}
+.dayrow{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.dspent{white-space:nowrap}
+.dspent b{font-weight:600;color:var(--red)}
 .accflow{display:flex;flex-wrap:wrap;gap:4px 16px;padding:6px 4px 2px;font-size:13.5px;color:var(--hint)}
 .accflow b{font-weight:600;white-space:nowrap}
 /* Поле-кнопка вместо системного списка */
@@ -1406,13 +1409,13 @@ function txRow(t, mv) {
   const click = t._sp ? `App.openOther('${t.id}','${t._sp}')` : `App.editTx('${t.id}')`;
   return `<div class="row" ${mv ? '' : `onclick="${click}"`}>${ico}<div class="mid"><div class="tt">${esc(title)}</div><div class="sub">${sub}</div>${extra}</div><div class="amt ${cls}">${amt}${small ? `<div class="rub">${small}</div>` : ''}</div>${mv || ''}</div>`;
 }
-function groupByDay(list, reorder) {
+function groupByDay(list, reorder, spentOf) {   // spentOf(дата) — что написать справа от даты
   let html = '', cur = null;
   const mvs = (t, i, n) => `<div class="mvs" style="margin-left:2px">
     <button class="mv" ${i === 0 ? 'disabled' : ''} onclick="App.moveTx('${t.id}',-1)" aria-label="Выше">${icon('up', 18)}</button>
     <button class="mv" ${i === n - 1 ? 'disabled' : ''} onclick="App.moveTx('${t.id}',1)" aria-label="Ниже">${icon('down', 18)}</button></div>`;
   for (const t of list) {
-    if (t.date !== cur) { if (cur) html += '</div>'; cur = t.date; html += `<div class="day">${dayLabel(t.date)}</div><div class="card">`; }
+    if (t.date !== cur) { if (cur) html += '</div>'; cur = t.date; html += `<div class="day dayrow"><span>${dayLabel(t.date)}</span>${spentOf ? spentOf(t.date) : ''}</div><div class="card">`; }
     if (reorder) { const day = list.filter(x => x.date === t.date), i = day.indexOf(t); html += txRow(t, mvs(t, i, day.length)); }
     else html += txRow(t);
   }
@@ -1457,7 +1460,7 @@ const opsAcc = () => ui.accFilter && D.accounts.some(a => a.id === ui.accFilter)
 const byOpsAcc = t => { const id = opsAcc(); return !id || t.acc === id || (t.type === 'transfer' && t.to === id); };
 function accFilterBar() {
   const a = accById(opsAcc());
-  return `<div class="accfilter"><button class="chip ${a ? 'on' : ''}" onclick="App.pickOpsAcc()">${icon(a ? ACC_ICON[a.type] || 'card' : 'card', 16)}<span>${a ? esc(a.name) : 'Все счета'}</span>${icon('down', 16)}</button>${a ? `<button class="chip clr" onclick="App.set('accFilter',null)" aria-label="Показать все счета">${icon('x', 16)}</button>` : ''}</div>`;
+  return `<div class="accfilter"><button class="chip ${a ? 'on' : ''}" onclick="App.pickOpsAcc()"><span>${a ? esc(a.name) : 'Все счета'}</span>${icon('down', 16)}</button>${a ? `<button class="chip clr" onclick="App.set('accFilter',null)" aria-label="Показать все счета">${icon('x', 16)}</button>` : ''}</div>`;
 }
 function pickOpsAcc() {
   const items = [{v:'', label:'Все счета', ic:`<div class="ic">${icon('card', 20)}</div>`}].concat(
@@ -1465,6 +1468,8 @@ function pickOpsAcc() {
       .map(a => ({v:a.id, label:esc(a.name), sub:`${ACC_TYPE_ONE[a.type]} · ${CURS[a.cur || 'RUB'].s}${a.archived ? ' · скрытый' : ''}`, ic:accIc(a)})));
   openPicker('Операции по счету', items, opsAcc() || '', v => { ui.accFilter = v || null; render(); });
 }
+// Подпись «потрачено» рядом с датой: за весь день, а при фильтре по счету — только с него; всегда в рублях
+const daySpentTag = date => { const v = daySpent(date, opsAcc(), true); return v > 0 ? `<span class="dspent">потрачено <b>${money(v)}</b></span>` : ''; };
 // Сколько пришло на выбранный счет и ушло с него по операциям из списка, в валюте счета (переводы тоже считаются)
 function accFlow(list) {
   const id = opsAcc(); if (!id || !list.length) return '';
@@ -1500,7 +1505,7 @@ function renderOpsList() {
   $('#opsList').innerHTML = (q ? `<div class="hint pad">Поиск по всем месяцам: ${list.length}</div>` : '') +
     (reorder ? `<div class="hint pad" style="padding-top:4px">Стрелки меняют порядок операций внутри дня. Нажмите ${icon('sort', 14).replace('class="i"', 'class="i" style="display:inline;vertical-align:-2px"')} еще раз, чтобы закончить.</div>` : '') +
     accFlow(list) +
-    (list.length ? groupByDay(list, reorder) : `<div class="empty">${q ? 'Ничего не найдено' : opsAcc() ? 'По этому счету в этом месяце таких операций нет' : 'В этом месяце операций нет.<br>Нажмите «+», чтобы добавить.'}</div>`);
+    (list.length ? groupByDay(list, reorder, !q && (ui.filter === 'all' || ui.filter === 'expense') ? daySpentTag : null) : `<div class="empty">${q ? 'Ничего не найдено' : opsAcc() ? 'По этому счету в этом месяце таких операций нет' : 'В этом месяце операций нет.<br>Нажмите «+», чтобы добавить.'}</div>`);
 }
 
 function viewAn() {
@@ -1995,10 +2000,16 @@ function usageBlock() {
 
 /* Потрачено за день: расходы этого дня (переводы между своими счетами и взносы в общий бюджет не считаются).
    Траты с ваших валютных карт из второго бюджета тоже считаются — деньги ушли с карты в любом случае.
-   Без счета — по всем счетам в рублях; со счетом — только с него, в валюте счета. */
-function daySpent(date, accId) {
+   Без счета — по всем счетам в рублях; со счетом — только с него, в валюте счета (inRub — в рублях).
+   Возврат уменьшает траты того дня, когда была покупка, а в день самого возврата ничего не меняет.
+   Доходы на сумму трат не влияют. */
+function daySpent(date, accId, inRub) {
   let sum = 0;
-  for (const t of D.tx.concat(crossTx())) if (t.type === 'expense' && t.date === date && !(t.link && t.linkTo) && (!accId || t.acc === accId)) sum += accId ? accAmtOf(t) : rubOf(t);
+  const refs = new Map();   // покупка → ее возвраты; ищем в обоих бюджетах, возврат мог прийти на другой счет
+  for (const t of spaceOf('me').tx.concat(spaceOf('sh').tx)) if (t.type === 'refund' && t.ref && !isIncRefund(t)) refs.set(t.ref, (refs.get(t.ref) || []).concat(t));
+  // какая часть покупки еще не возвращена (0…1)
+  const left = t => { let k = 1; for (const x of refs.get(t.id) || []) k -= curOf(x) === curOf(t) ? x.amount / t.amount : rubOf(x) / rubOf(t); return Math.max(0, Math.min(1, k || 0)); };
+  for (const t of D.tx.concat(crossTx())) if (t.type === 'expense' && t.date === date && !(t.link && t.linkTo) && (!accId || t.acc === accId)) sum += (accId && !inRub ? accAmtOf(t) : rubOf(t)) * left(t);
   return r2(sum);
 }
 const spentLine = (v, cur, label) => `<div class="spent"><span>${label}</span><b style="color:${v > 0 ? 'var(--red)' : 'var(--hint)'}">${v > 0 ? money(v, '−', cur) : '0 ' + CURS[cur || 'RUB'].s}</b></div>`;
