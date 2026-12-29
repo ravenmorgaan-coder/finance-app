@@ -453,7 +453,7 @@ const CURS = {
   USDT:{s:'₮', n:'Tether — криптовалюта, считается по курсу доллара'},
 };
 const money = (n, sign = '', cur = 'RUB') => sign + NF.format(Math.abs(r2(n))) + ' ' + (CURS[cur] || {s:cur}).s;
-const signed = (n, cur) => money(n, n < 0 ? '−' : '', cur);
+const signed = (n, cur) => money(n, r2(n) < 0 ? '−' : '', cur);   // «−0» не показываем
 const curOptions = sel => Object.entries(CURS).map(([k, c]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${c.s} ${k} — ${c.n}</option>`).join('');
 const monthLabel = m => MONTHS[+m.slice(5,7)-1] + ' ' + m.slice(0,4);
 const shiftMonth = (m, k) => { let y = +m.slice(0,4), mo = +m.slice(5,7) - 1 + k; y += Math.floor(mo/12); mo = ((mo % 12) + 12) % 12; return `${y}-${pad(mo+1)}`; };
@@ -1106,6 +1106,7 @@ function deltas(t) {
 function balances(upTo) {
   const b = {}; D.accounts.forEach(a => b[a.id] = +a.initial || 0);
   for (const t of D.tx) if (!upTo || t.date <= upTo) for (const [acc, v] of deltas(t)) b[acc] = (b[acc] || 0) + v;
+  for (const k in b) b[k] = r2(b[k]) || 0;   // убираем хвосты вроде −0,0000001 от сложения дробных чисел
   return b;
 }
 // История счета: [{date, delta, end}] по дням с операциями, по возрастанию
@@ -1157,7 +1158,7 @@ const periodLabel = () => ui.anPeriod === 'month' ? monthLabel(ui.anMonth) : ui.
 /* ================= Отрисовка ================= */
 const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${ui[key] === v ? 'on' : ''}" onclick="App.set('${key}','${v}')">${l}</button>`).join('')}</div>`;
 const monthNav = (prev, next, label) => `<div class="mnav"><button onclick="${prev}">${icon('left', 20)}</button><b>${label}</b><button onclick="${next}">${icon('right', 20)}</button></div>`;
-const summary = a => { const d = a.totalInc - a.totalExp; return `<div class="card summary"><div><span class="hint">Доходы</span><b class="pos">${money(a.totalInc, a.totalInc ? '+' : '')}</b></div><div><span class="hint">Расходы</span><b class="neg">${money(a.totalExp, a.totalExp > 0 ? '−' : '')}</b></div><div><span class="hint">Итог</span><b>${signed(d)}</b></div></div>`; };
+const summary = a => { const d = r2(a.totalInc - a.totalExp); return `<div class="card summary"><div><span class="hint">Доходы</span><b class="pos">${money(a.totalInc, a.totalInc ? '+' : '')}</b></div><div><span class="hint">Расходы</span><b class="neg">${money(a.totalExp, a.totalExp > 0 ? '−' : '')}</b></div><div><span class="hint">Итог</span><b>${signed(d)}</b></div></div>`; };
 const sheetHead = title => `<div class="sh-head"><b>${title}</b><button class="x" onclick="App.back()">${icon('x', 16)}</button></div>`;
 
 function render() {
