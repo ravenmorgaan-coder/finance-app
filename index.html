@@ -139,6 +139,7 @@ label textarea{resize:vertical}
 .accfilter .clr{flex:none;padding:7px 9px}
 .dayrow{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .dspent{white-space:nowrap}
+.day.oneline{white-space:nowrap;overflow:hidden}
 .dspent b{font-weight:600;color:var(--red)}
 .accflow{display:flex;flex-wrap:wrap;gap:4px 16px;padding:6px 4px 2px;font-size:13.5px;color:var(--hint)}
 .accflow b{font-weight:600;white-space:nowrap}
@@ -978,6 +979,37 @@ function migrateShared(bad = []) {
   gone.forEach(t => (byM[t.date.slice(0,7)] = byM[t.date.slice(0,7)] || []).push(t.id));
   for (const [m, del] of Object.entries(byM)) Outbox.add('sh_' + monthKey(m), [], del, () => OldSh.tx.filter(t => t.date.slice(0,7) === m));
   refreshView();
+}
+
+/* Разовый пересчет: у старых трат и возвратов по долларовым счетам в другой валюте рубли считаются от списанных долларов.
+   Сначала загружаем курсы на все даты, потом меняем все сразу и ставим отметку — второй раз не запускается. */
+const usdFixed = () => (D.settings || []).some(x => x.id === 'usdrub');
+let usdBusy = false;
+async function fixUsdRub() {
+  if (usdBusy || usdFixed()) return;
+  usdBusy = true;
+  try {
+    const list = D.tx.filter(t => (t.type === 'expense' || t.type === 'refund') && t.accAmt > 0 && accById(t.acc) && rubByUsd({type:t.type, acc:t.acc, cur:curOf(t)}))
+      .map(t => ({id:t.id, date:t.date, rub:t.rub, accAmt:t.accAmt, acc:t.acc}));
+    const dates = [...new Set(list.map(t => t.date))];
+    for (let i = 0; i < dates.length; i += 4) await Promise.all(dates.slice(i, i + 4).map(d => Rates.load(d)));   // нет связи — ошибка, повторим при следующем запуске
+    if (usdFixed()) return;
+    const puts = [];
+    for (const o of list) {
+      const t = txById(o.id), ra = Rates.get(o.date, accCur(o.acc));
+      if (!ra) return;
+      if (!t || t.date !== o.date || t.rub !== o.rub || t.accAmt !== o.accAmt || t.acc !== o.acc) continue;   // успели изменить вручную
+      const rub = r2(t.accAmt * ra);
+      if (Math.abs(rub - (t.rub || 0)) > .5) puts.push({...t, rub});   // разница до 50 копеек — просто округление
+    }
+    const by = new Map(puts.map(t => [t.id, t]));
+    D.tx = D.tx.map(t => by.get(t.id) || t);
+    if (puts.length) syncTx(puts);
+    const rec = {id:'usdrub', done:todayStr()};
+    D.settings = (D.settings || []).concat(rec);
+    syncColl('settings', [rec]);
+    if (puts.length) { refreshView(); toast(`Рубли пересчитаны от долларов: ${puts.length}`, true); }
+  } catch (e) { console.warn('Пересчет рублей отложен', e); } finally { usdBusy = false; }
 }
 
 /* ===== Синхронизация =====
@@ -1901,6 +1933,16 @@ const addMonthsClamp = (ds, k) => {
 // Прогноз «крупный», если больше 100 ₽ (валюту пересчитываем в рубли по курсу ЦБ)
 const bigInterest = (n, cur) => n.amount * (Rates.get(todayStr(), cur || 'RUB') || 0) > 100;
 const hasInterest = a => a && (a.type === 'account' || a.type === 'deposit');   // проценты — только у счетов и вкладов
+// «6 дек, вс» — короткая дата, чтобы дата, остаток и траты помещались в одну строку
+const dayShort = ds => { const y = ds.slice(0,4); return `${+ds.slice(8,10)} ${MONTHS_GEN[+ds.slice(5,7) - 1].slice(0,3)}${y !== todayStr().slice(0,4) ? ' ' + y : ''}<span class="wd">, ${['вс','пн','вт','ср','чт','пт','сб'][new Date(ds + 'T12:00:00').getDay()]}</span>`; };
+// если суммы длинные и строка не влезает — убираем день недели, а потом чуть уменьшаем шрифт (только в этой строке)
+function fitDays() {
+  document.querySelectorAll('#panel .day.oneline').forEach(e => {
+    const over = () => e.scrollWidth > e.clientWidth;
+    if (over()) { const w = e.querySelector('.wd'); if (w) w.remove(); }
+    for (let fs = 12.5; fs >= 9 && over(); fs -= .5) e.style.fontSize = fs + 'px';
+  });
+}
 const dayMonth = ds => `${+ds.slice(8,10)} ${MONTHS_GEN[+ds.slice(5,7) - 1]}`;
 // Проценты за дни [start, end) по ежедневному остатку
 function intAmount(a, start, end) {
@@ -1989,7 +2031,7 @@ function accView(id) {
     for (const day of shown) {
       const list = D.tx.filter(t => t.date === day.date && (t.acc === id || t.to === id)).sort(sortTx);
       const sp = daySpent(day.date, id);
-      h += `<div class="day">${dayLabel(day.date)} · остаток <b style="color:var(--text)">${signed(day.end, c)}</b>${sp > 0 ? ` · потрачено <b style="color:var(--red)">${money(sp, '', c)}</b>` : ''}</div><div class="card">${list.map(t => txRow(t)).join('')}</div>`;
+      h += `<div class="day oneline">${dayShort(day.date)} · остаток <b style="color:var(--text)">${signed(day.end, c)}</b>${sp > 0 ? ` · потрачено <b style="color:var(--red)">${money(sp, '', c)}</b>` : ''}</div><div class="card">${list.map(t => txRow(t)).join('')}</div>`;
     }
     h += `<div class="hint pad">Начальный остаток: ${signed(+a.initial || 0, c)}</div>`;
     return h;
@@ -2107,7 +2149,7 @@ function showSheet() {
   const bb = TG && TG.BackButton;
   if (!fn) { $('#sheet').classList.add('hidden'); document.body.classList.remove('lock'); try { IN_TG && (ui.tab === 'menu' && ui.menuPage ? bb.show() : bb.hide()); } catch (e) {} return; }
   $('#panel').innerHTML = fn();
-  $('#sheet').classList.remove('hidden'); document.body.classList.add('lock');
+  $('#sheet').classList.remove('hidden'); document.body.classList.add('lock'); fitDays();
   try { IN_TG && bb.show(); } catch (e) {}
 }
 function back() {
@@ -2333,18 +2375,23 @@ function rateHint() {
   const parts = curs.map(line);
   if (parts.some(p => !p)) return 'Курс ЦБ не загрузился — введите сумму вручную.';
   let s = `Курс ЦБ${when}: ${parts.join(', ')}.`;
-  return s + ' Можно исправить сумму вручную, если банк посчитал иначе.';
+  return s + (rubByUsd(d) ? ' Если банк списал другую сумму, исправьте доллары — рубли пересчитаются.' : ' Можно исправить сумму вручную, если банк посчитал иначе.');
 }
+// Счет в долларах, а трата в другой валюте (не рубли и не доллары): рубли считаются от списанных долларов
+const isUsd = c => c === 'USD' || c === 'USDT';
+const rubByUsd = d => d.type !== 'transfer' && isUsd(accCur(d.acc)) && !isUsd(d.cur) && d.cur !== 'RUB';
 function recalc() {
   const d = draft; if (!d) return;
   const amt = parseAmount(d.amount);
   if (d.type !== 'transfer' && d.cur !== 'RUB' && !d.rubManual) {
-    const r = Rates.get(d.date, d.cur);
-    d.rub = r && amt > 0 ? String(r2(amt * r)) : '';
+    const r = Rates.get(d.date, d.cur), usd = rubByUsd(d) && d.accManual ? parseAmount(d.accAmt) : 0, ru = Rates.get(d.date, accCur(d.acc));
+    if (usd > 0) { if (ru) d.rub = String(r2(usd * ru)); }      // доллары указаны вручную — рубли от них
+    else d.rub = r && amt > 0 ? String(r2(amt * r)) : '';
     const el = $('#f_rub'); if (el) el.value = d.rub;
   }
   if (needAcc(d) && !d.accManual) {   // сумма в валюте счета: рубли / курс валюты счета
-    const rub = d.cur === 'RUB' ? amt : parseAmount(d.rub), ra = Rates.get(d.date, accCur(d.acc));
+    // у долларового счета доллары от рублей не зависят: ручная правка рублей их не меняет
+    const rub = d.cur === 'RUB' ? amt : rubByUsd(d) ? amt * (Rates.get(d.date, d.cur) || 0) : parseAmount(d.rub), ra = Rates.get(d.date, accCur(d.acc));
     d.accAmt = ra && rub > 0 ? String(r2(rub / ra)) : '';
     const el = $('#f_acc'); if (el) el.value = d.accAmt;
   }
@@ -2412,7 +2459,7 @@ function df(k, v) {
   const d = draft; d[k] = v;
   if (k === 'cur') d.curTouched = true;
   if (k === 'acc' && (!d.curTouched || d.type === 'transfer')) d.cur = accCur(v);
-  if (k === 'date' || k === 'cur' || k === 'acc' || k === 'to') { d.rubManual = false; d.a2Manual = false; d.accManual = false; }
+  if (k === 'date' || k === 'cur' || k === 'acc' || k === 'to') { d.rubManual = false; d.a2Manual = false; if (!(k === 'date' && rubByUsd(d))) d.accManual = false; }   // дата не сбрасывает списанные доллары
   showSheet(); prepRates();
 }
 function dtype(k) {
@@ -2641,7 +2688,7 @@ function exportCSV() {
   showText('Операции (CSV)', csv, 'Скопируйте и вставьте в Google Таблицы или Excel, либо сохраните в файл с расширением .csv.');
 }
 function backup() {
-  showText('Резервная копия', JSON.stringify({app:'fin', v:2, date:todayStr(), accounts:D.accounts, cats:D.cats, tx:D.tx, shared:OldSh, partners:partners(), notes:D.notes}),
+  showText('Резервная копия', JSON.stringify({app:'fin', v:2, date:todayStr(), accounts:D.accounts, cats:D.cats, tx:D.tx, shared:OldSh, partners:partners(), notes:D.notes, usdrub:usdFixed() ? 1 : 0}),
     'Скопируйте этот текст и сохраните его, например в «Избранном» Telegram. Из копии можно восстановить все данные.');
 }
 function restore() {
@@ -2667,6 +2714,7 @@ async function doRestore() {
   months.forEach(m => { const list = D.tx.filter(t => t.date.slice(0,7) === m); Store.save(monthKey(m), list.length ? list : null); });
   if (Array.isArray(data.partners) && data.partners.length && !partners().length) savePartners(data.partners);
   migrateShared();   // в старых копиях общие траты лежат отдельно
+  if (!data.usdrub) { D.settings = (D.settings || []).filter(x => x.id !== 'usdrub'); fixUsdRub(); }   // копия сделана до пересчета рублей
   stack.length = 0; showSheet(); render(); toast('Данные восстановлены');
 }
 
@@ -2695,7 +2743,7 @@ window.App = {
   pickRefId(id) { back(); pickRef(id); }, pickAccType, pickRefTx, pickParent, pickCat, setCat,
   amt(v) { draft.amount = v; recalc(); },
   rubIn(v) { draft.rub = v; draft.rubManual = true; recalc(); },
-  accIn(v) { draft.accAmt = v; draft.accManual = true; },
+  accIn(v) { draft.accAmt = v; draft.accManual = true; if (rubByUsd(draft)) { draft.rubManual = false; recalc(); } },
   a2In(v) { draft.amount2 = v; draft.a2Manual = true; },
   accDate(v) { ui.accDate = v || todayStr(); render(); },
   histDate(v) { ui.accDate = v || todayStr(); render(); showSheet(); }, editAcc, saveAcc, delAcc, editCat, saveCat, delCat, catTx,
@@ -2749,6 +2797,7 @@ function applyTheme(name) {
 }
 
 async function init() {
+  let loadBad = false;
   $('#fab').innerHTML = icon('plus', 26);
   document.querySelectorAll('#tabs button').forEach(b => b.insertAdjacentHTML('afterbegin', icon(b.dataset.tab)));
   if (IN_TG) {
@@ -2768,6 +2817,7 @@ async function init() {
     overlayOutbox('me', true);   // незаписанные правки с прошлого раза
     if (res) readOldSh(res); else overlayOutbox('sh', false);
     migrateShared(res ? res._bad : []);
+    loadBad = !!(res && res._bad && res._bad.length);   // есть поврежденный блок — пересчет рублей подождет
     Outbox.flush();
   } catch (e) {
     $('#view').innerHTML = `<div class="empty">Не удалось загрузить данные: ${esc(e)}<button class="btn" onclick="location.reload()">Повторить</button></div>`;
@@ -2776,6 +2826,7 @@ async function init() {
   render();
   // Вернулись в приложение (с другого устройства могли что-то добавить) — подтягиваем свежие данные
   generateInterest();
+  if (!loadBad) fixUsdRub();
   Rates.retry();   // свежий курс ЦБ при запуске
   // Сворачивают приложение — сразу дописываем все в облако, не дожидаясь паузы
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') Outbox.flush(); });
