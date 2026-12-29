@@ -1374,16 +1374,15 @@ function txRow(t, mv) {
   } else {
     ico = t.type === 'refund' ? `<div class="ic" style="color:var(--orange)">${icon('refund', 20)}</div>` : catBadge(c);
     title = t.title || (c ? c.name : TYPES[t.type]);
-    const hrt = icon('heart', 12).replace('viewBox="0 0 24 24"', 'viewBox="3.4 5 17.2 16.6"').replace('class="i"', 'class="i" style="display:inline-block;width:.84em;height:.81em;vertical-align:-.07em;margin-right:2px;stroke-width:2.4"');   // контурное сердечко высотой с заглавную букву (символ ♥ на Android рисуется красным эмодзи)
     // Кто оплатил трату общего бюджета: по владельцу счета списания
     const payer = (() => { const o = ownerOf(accById(t.acc)); return o === 'pool' ? 'оплачено из общих' : o === 'me' ? 'оплачено мной' : 'оплачено: ' + esc(whoName(o)); })();
     const payTag = `<span class="paytag">${payer}</span> · `;
-    const whoTag = t._sp === 'sh' ? `<span style="color:#e9829f;font-weight:600">${hrt}Общий${t.type === 'expense' || t.type === 'refund' ? ' · ' + esc(whoName(t.who)) : ''}</span> · ${t.type === 'expense' || t.type === 'refund' ? payTag : ''}`
+    const whoTag = t._sp === 'sh' ? `<span style="color:#e9829f;font-weight:600">Общий${t.type === 'expense' || t.type === 'refund' ? ' · ' + esc(whoName(t.who)) : ''}</span> · ${t.type === 'expense' || t.type === 'refund' ? payTag : ''}`
       : t._sp === 'me' ? `<span style="color:var(--accent);font-weight:600">Из моих</span> · `
       : isShared() && (t.type === 'expense' || t.type === 'refund') ? `<span style="color:${!t.who || t.who === 'both' ? '#f08aa8' : 'var(--accent)'};font-weight:600">${esc(whoName(t.who))}</span> · ${payTag}`
       : isShared() && t.type === 'income' && t.who ? `<span style="color:var(--accent);font-weight:600">Взнос: ${t.who === 'me' ? 'я' : esc(whoName(t.who))}</span> · `
       : !isShared() && t.type === 'expense' && t.who && t.who !== 'me' ? `<span style="color:#f08aa8;font-weight:600">Трата: ${esc(whoName(t.who))}</span> · `
-      : t.link && !isShared() ? `<span style="color:#f08aa8;font-weight:600">${hrt}в общий</span> · ` : '';
+      : t.link && !isShared() ? `<span style="color:#f08aa8;font-weight:600">в общий</span> · ` : '';
     sub = `${whoTag}${esc(catPath(t.cat) || 'Без категории')} · ${esc(accName(t.acc))}`;
     const out = t.type === 'expense' || isIncRefund(t);
     const sg = out ? '−' : '+';
@@ -1393,8 +1392,8 @@ function txRow(t, mv) {
     const aCur = accCur(t.acc);   // оплата картой в другой валюте: показываем и сколько списано со счета
     if (t.accAmt != null && aCur !== 'RUB' && aCur !== cur) small = money(t.accAmt, sg, aCur) + (small ? ' · ' + small : '');
   }
-  if (t.type === 'expense' || t.type === 'income') { const r = refundedSum(t.id); if (r > 0) extra = `<div class="tag or">${icon('refund', 12)}<span>вернули ${money(r, '', cur)} · итого ${money(t.amount - r, '', cur)}</span></div>`; }
-  if (t.type === 'refund') { const o = t.ref && txById(t.ref); extra = `<div class="tag or">${icon('refund', 12)}<span>${o ? `за ${shortDate(o.date)} · ${money(o.amount, '', curOf(o))} · ${esc(o.title || catPath(o.cat) || 'операция')}` : (isIncRefund(t) ? 'возврат дохода' : 'возврат')}</span></div>`; }
+  if (t.type === 'expense' || t.type === 'income') { const r = refundedSum(t.id); if (r > 0) extra = `<div class="tag or"><span>вернули ${money(r, '', cur)} · итого ${money(t.amount - r, '', cur)}</span></div>`; }
+  if (t.type === 'refund') { const o = t.ref && txById(t.ref); extra = `<div class="tag or"><span>${o ? `за ${shortDate(o.date)} · ${money(o.amount, '', curOf(o))} · ${esc(o.title || catPath(o.cat) || 'операция')}` : (isIncRefund(t) ? 'возврат дохода' : 'возврат')}</span></div>`; }
   if (t.auto === 'int') extra += `<div class="tag">начислено автоматически</div>`;
   // Заметки в общем списке не показываем — они видны, когда открываешь операцию
   const click = t._sp ? `App.openOther('${t.id}','${t._sp}')` : `App.editTx('${t.id}')`;
